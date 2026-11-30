@@ -4,6 +4,10 @@ const assessmentResultSchema = new mongoose.Schema({
   assessmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assessment', required: true, index: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   answer: { type: String, required: true },
+  quizAttempt: Boolean,
+  quizMarks: Number,
+  quizTotal: Number,
+  answerReview: [{ _id: false, prompt: String, submittedAnswer: String, correctAnswer: String, correct: Boolean, explanation: String }],
   score: { type: Number, required: true, min: 0, max: 100 },
   metrics: {
     accuracy: { type: Number, default: 75 },
@@ -23,6 +27,10 @@ const assessmentResultSchema = new mongoose.Schema({
 });
 
 assessmentResultSchema.index({ userId: 1, createdAt: -1 });
+assessmentResultSchema.index({ assessmentId: 1, userId: 1 }, {
+  unique: true,
+  partialFilterExpression: { quizAttempt: true }
+});
 
 assessmentResultSchema.pre('save', function(next) {
   this.updatedAt = Date.now();

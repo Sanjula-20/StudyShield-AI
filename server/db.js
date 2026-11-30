@@ -20,13 +20,14 @@ const connectDB = async () => {
   try {
     mongoose.set('strictQuery', false);
     await mongoose.connect(mongoURI, {
-      serverSelectionTimeoutMS: 2500
+      serverSelectionTimeoutMS: 8000
     });
     isConnectedToMongo = true;
     console.log('[StudyShield DB] Connected successfully to MongoDB:', mongoURI);
   } catch (error) {
     isConnectedToMongo = false;
-    console.log('[StudyShield DB] MongoDB connection unavailable. Operating in high-performance Memory DB mode.');
+    console.log('[StudyShield DB] MongoDB connection unavailable:', error.message);
+    console.log('[StudyShield DB] Operating in high-performance Memory DB mode as fallback.');
   }
 };
 

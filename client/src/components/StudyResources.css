@@ -1,0 +1,134 @@
+.study-resources {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px;
+  scroll-margin-top: 95px;
+}
+
+.study-resources h3,
+.study-resources h4 {
+  margin: 0;
+}
+
+.study-resources h3,
+.study-resources form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.study-resources form {
+  flex-wrap: wrap;
+}
+
+.study-resources form input {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.study-resource-results {
+  display: grid;
+  gap: 8px;
+}
+
+.study-resource-results .btn {
+  justify-content: space-between;
+  text-align: left;
+}
+
+.study-resource-results svg {
+  flex-shrink: 0;
+}
+
+.study-reader-back {
+  justify-self: start;
+}
+
+.study-resources article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.study-reader-index {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+}
+
+.study-reader-index summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.study-reader-filter {
+  margin-top: 10px;
+}
+
+.study-reader-index ul {
+  margin: 6px 0 0;
+  padding-left: 22px;
+}
+
+.study-reader-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  text-align: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.study-reader-content {
+  line-height: 1.65;
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
+.study-reader-content [id] {
+  scroll-margin-top: 95px;
+}
+
+.study-reader-content p,
+.study-reader-content ul,
+.study-reader-content ol,
+.study-reader-content pre,
+.study-reader-content table {
+  margin: 0 0 12px;
+}
+
+.study-reader-content ul,
+.study-reader-content ol {
+  padding-left: 24px;
+}
+
+.study-reader-content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.study-reader-content figure {
+  margin: 12px 0;
+}
+
+.study-reader-content pre {
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+}
+
+.study-reader-content table {
+  border-collapse: collapse;
+}
+
+.study-reader-content th,
+.study-reader-content td {
+  padding: 6px 10px;
+  border: 1px solid var(--glass-border);
+}

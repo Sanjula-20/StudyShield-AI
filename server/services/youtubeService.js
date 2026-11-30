@@ -6,16 +6,28 @@
 
 const https = require('https');
 
-// Non-educational content blacklist (TV serials, promos, entertainment, gaming, vlogs, songs, etc.)
+// Non-educational content blacklist (TV channels, serials, promos, entertainment, gaming, vlogs, songs, etc.)
 const NON_EDUCATIONAL_KEYWORDS = [
-  'serial', 'promo', 'today episode', 'full episode', 'episode', 'vijay tv', 'vijaytv',
-  'sun tv', 'suntv', 'zee tv', 'zeetv', 'colors tv', 'star vijay', 'serial meena', 'serial promo',
+  // TV Channels & Networks
+  'vijay', 'television', 'vijaytv', 'vijay tv', 'star vijay', 'sun tv', 'suntv', 'sun nxt',
+  'zee tv', 'zeetv', 'colors tv', 'colorstv', 'asianet', 'polimer', 'kalainar', 'jaya tv',
+  'gemini tv', 'mazhavil', 'sony tv', 'sonyliv', 'hotstar', 'netflix', 'prime video', 'hulu',
+  
+  // Serials, Promos, Shows
+  'serial', 'serials', 'promo', 'promos', 'today episode', 'full episode', 'episode', 'episodes',
   'drama', 'soap opera', 'telefilm', 'webseries', 'short film', 'megaserial', 'telenovela',
-  'music video', 'official video', 'official audio', 'song', 'singing', 'dance', 'performance',
-  'movie', 'film', 'cinema', 'trailer', 'teaser', 'reels', 'tiktok', 'vlog', 'daily vlog',
-  'family vlog', 'gaming', 'gameplay', 'walkthrough part', 'playthrough', 'streamer',
-  'reaction', 'funny', 'prank', 'comedy', 'gossip', 'news', 'roast', 'unboxing',
-  'whatsapp status', 'status video', 'dubbing', '#shorts', 'shorts'
+  'reality show', 'bigg boss', 'super singer', 'cooku with comali', 'serial meena', 'ayyanar',
+  
+  // Music, Songs, Media
+  'music video', 'official video', 'official audio', 'song', 'songs', 'singing', 'dance',
+  'performance', 'movie', 'movies', 'film', 'films', 'cinema', 'trailer', 'teaser',
+  'scene', 'scenes', 'clip', 'clips', 'acting', 'dialogue',
+  
+  // Gaming, Vlogs, Entertainment
+  'reels', 'tiktok', 'vlog', 'vlogs', 'daily vlog', 'family vlog', 'gaming', 'gameplay',
+  'walkthrough part', 'playthrough', 'streamer', 'minecraft', 'gta', 'pubg', 'free fire',
+  'fortnite', 'reaction', 'funny', 'prank', 'comedy', 'gossip', 'news', 'roast', 'unboxing',
+  'whatsapp status', 'status video', 'dubbing', 'dubbed', '#shorts', 'shorts', 'memes', 'meme'
 ];
 
 const EDUCATIONAL_KEYWORDS = [
@@ -23,7 +35,7 @@ const EDUCATIONAL_KEYWORDS = [
   'study', 'concept', 'walkthrough', 'full video', 'crash course', 'class', 'masterclass',
   'introduction', 'beginner', 'advanced', 'demo', 'example', 'project', 'engineering',
   'science', 'math', 'programming', 'development', 'architecture', 'design', 'computer',
-  'code', 'full course', 'basics', 'fundamentals', 'bootcamp', 'lesson', 'overview'
+  'code', 'full course', 'basics', 'fundamentals', 'bootcamp', 'lesson', 'overview', 'algorithm', 'data structure'
 ];
 
 // Helper to strictly validate educational content
@@ -37,15 +49,22 @@ const isEducationalVideo = (video, topic, query) => {
     return false;
   }
 
-  // 2. Whitelist Relevance Check: Must contain topic/query words OR educational terms
-  const lowerTopic = (topic || '').toLowerCase();
+  // 2. Language Intent Filtering
   const lowerQuery = (query || '').toLowerCase();
+  const isEnglishQuery = /english|in english/i.test(lowerQuery);
+  const containsNonEnglishTag = /in tamil|in telugu|in hindi|in malayalam|in kannada|\btamil\b|\btelugu\b|\bhindi\b|\bmalayalam\b|\bkannada\b/i.test(video.title);
+  if (isEnglishQuery && containsNonEnglishTag) {
+    return false;
+  }
+
+  // 3. Whitelist Relevance Check: Must contain educational terms OR topic words
+  const lowerTopic = (topic || '').toLowerCase();
   
   const matchesTopic = lowerTopic && lowerTopic.split(/\s+/).some(w => w.length > 2 && fullText.includes(w));
   const matchesQuery = lowerQuery && lowerQuery.split(/\s+/).some(w => w.length > 2 && fullText.includes(w));
   const hasEduKeyword = EDUCATIONAL_KEYWORDS.some(kw => fullText.includes(kw));
 
-  return matchesTopic || matchesQuery || hasEduKeyword;
+  return (matchesTopic || matchesQuery || hasEduKeyword);
 };
 
 const httpGetJson = (url) => {
@@ -71,7 +90,9 @@ const httpGetJson = (url) => {
 
 const fetchYouTubePublicSearch = (query, topic) => {
   return new Promise((resolve) => {
-    const searchQuery = `${query} educational tutorial full course lecture`.trim();
+    const isEnglish = /english|in english/i.test(query || '');
+    const langModifier = isEnglish ? '-tamil -telugu -hindi English' : '';
+    const searchQuery = `${query} ${langModifier} educational tutorial full course lecture`.trim();
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
     const req = https.get(url, {
       headers: {
@@ -128,6 +149,24 @@ const searchEducationalVideos = async (query, topic, subtopic) => {
   const effectiveSubtopic = (subtopic || '').trim();
   const effectiveQuery = (query || '').trim();
 
+  // 1. REJECT NON-EDUCATIONAL / ENTERTAINMENT SEARCH QUERIES
+  const lowerQuery = effectiveQuery.toLowerCase();
+  const isJunkQuery = NON_EDUCATIONAL_KEYWORDS.some(kw => lowerQuery.includes(kw));
+
+  if (isJunkQuery) {
+    return {
+      query: effectiveQuery,
+      topic: effectiveTopic,
+      subtopic: effectiveSubtopic,
+      count: 0,
+      items: [],
+      isBlocked: true,
+      isFallback: false,
+      isQuotaExceeded: false,
+      message: '🚫 Distraction Blocked: Non-academic searches (TV serials, promos, movies, gaming, entertainment) are restricted in StudyShield.'
+    };
+  }
+
   // Construct educational query incorporating topic, subtopic, and specific student query
   const queryParts = [];
   if (effectiveQuery) {
@@ -177,6 +216,7 @@ const searchEducationalVideos = async (query, topic, subtopic) => {
             subtopic: effectiveSubtopic,
             count: filteredItems.length,
             items: filteredItems,
+            isBlocked: false,
             isFallback: false,
             isQuotaExceeded: false,
             message: 'Strictly filtered educational YouTube videos loaded.'
@@ -196,13 +236,14 @@ const searchEducationalVideos = async (query, topic, subtopic) => {
 
   // Real-time Public YouTube Search Fetcher (Filtered for Educational Content Only)
   const publicVideos = await fetchYouTubePublicSearch(rawSearchTerm, effectiveTopic);
-  if (publicVideos && publicVideos.length >= 2) {
+  if (publicVideos && publicVideos.length >= 1) {
     return {
       query: rawSearchTerm,
       topic: effectiveTopic,
       subtopic: effectiveSubtopic,
       count: publicVideos.length,
       items: publicVideos,
+      isBlocked: false,
       isFallback: false,
       isQuotaExceeded: false,
       message: 'Strictly filtered educational YouTube videos loaded.'
@@ -210,7 +251,8 @@ const searchEducationalVideos = async (query, topic, subtopic) => {
   }
 
   // Curated Educational Database Fallback (Guaranteed 100% Safe Educational Content)
-  const topicLabel = effectiveTopic || rawSearchTerm || 'Study Topic';
+  // Use session topic for fallback label, NEVER raw entertainment query
+  const topicLabel = effectiveTopic || 'Computer Science & Academic Study';
   const subtopicLabel = effectiveSubtopic ? ` — ${effectiveSubtopic}` : '';
   const searchDisplay = `${topicLabel}${subtopicLabel}`;
 
@@ -267,14 +309,13 @@ const searchEducationalVideos = async (query, topic, subtopic) => {
     }
   ];
 
-  const mergedItems = publicVideos.concat(videoDatabase).slice(0, 5);
-
   return {
     query: rawSearchTerm,
     topic: effectiveTopic,
     subtopic: effectiveSubtopic,
-    count: mergedItems.length,
-    items: mergedItems,
+    count: videoDatabase.length,
+    items: videoDatabase,
+    isBlocked: false,
     isFallback: true,
     isQuotaExceeded,
     message: 'Displaying curated educational video database search results.'
@@ -284,9 +325,3 @@ const searchEducationalVideos = async (query, topic, subtopic) => {
 module.exports = {
   searchEducationalVideos
 };
-
-module.exports = {
-  searchEducationalVideos
-};
-
-

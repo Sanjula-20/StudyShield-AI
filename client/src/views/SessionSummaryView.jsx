@@ -1,4 +1,5 @@
 import React from 'react';
+import { focusTimeMarks } from '../utils/focusTimeMarks';
 import { Award, Clock, CheckCircle2, TrendingUp, BookOpen, ArrowRight, Shield, AlertTriangle, RefreshCw } from 'lucide-react';
 
 export default function SessionSummaryView({ session, evaluationResult, onFinishSummary, onRetryAssessment, onReturnToStudy }) {
@@ -6,6 +7,34 @@ export default function SessionSummaryView({ session, evaluationResult, onFinish
   const mastery = evaluationResult?.topicMastery || {};
   const score = result.score !== undefined ? result.score : (session.score || 0);
   const isPassed = score >= 50;
+
+  if (result.quizAttempt) {
+    return (
+      <section style={{ display: 'grid', gap: '16px' }}>
+        <div className="glass-panel" style={{ padding: '16px' }}>
+          <h3>Assessment results</h3>
+          <p><strong>Time marks</strong> {focusTimeMarks(session)}/10 · {session.actualDuration ?? 0} of {session.plannedDuration} minutes</p>
+          <p><strong>Quiz marks</strong> {result.quizMarks}/{result.quizTotal} · {score}%</p>
+          <p>{isPassed ? 'Quiz passed.' : 'You need at least 50% to pass the quiz.'}</p>
+        </div>
+        <ol style={{ display: 'grid', gap: '10px', paddingLeft: '24px' }}>
+          {result.answerReview.map((item, index) => (
+            <li className="glass-panel" key={index} style={{ padding: '12px' }}>
+              <strong>{item.prompt}</strong>
+              <div>{item.correct ? '1/1 mark' : '0/1 marks'} · Your answer: {item.submittedAnswer}</div>
+              {!item.correct && <div>Correct answer: {item.correctAnswer}</div>}
+              <div style={{ color: 'var(--text-muted)' }}>{item.explanation}</div>
+            </li>
+          ))}
+        </ol>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          {!isPassed && <button type="button" className="btn btn-secondary" onClick={onRetryAssessment}>Retry with a new quiz</button>}
+          {!isPassed && <button type="button" className="btn btn-secondary" onClick={onReturnToStudy}>Return to study</button>}
+          <button type="button" className="btn btn-primary" onClick={onFinishSummary}>Return to dashboard</button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%', maxWidth: '700px', margin: '0 auto' }}>

@@ -5,6 +5,11 @@ const studySessionSchema = new mongoose.Schema({
   topic: { type: String, required: true, trim: true },
   subtopic: { type: String, trim: true, default: '' },
   learningGoal: { type: String, trim: true, default: '' },
+  knowledgeLevel: {
+    type: String,
+    enum: ['Beginner', 'Intermediate', 'Advanced'],
+    default: 'Beginner'
+  },
   plannedDuration: { type: Number, required: true }, // in minutes
   actualDuration: { type: Number, default: 0 }, // in minutes
   startTime: { type: Date, default: Date.now },
@@ -21,15 +26,19 @@ const studySessionSchema = new mongoose.Schema({
       'EARLY_COMPLETED',
       'INTERRUPTED',
       'CANCELLED',
+      'INVALID',
       'FAILED',
       'RECOVERING'
     ],
     default: 'ACTIVE',
     index: true
   },
+  violationCount: { type: Number, default: 0 },
   blockedApps: [{ type: String }],
   blockedWebsites: [{ type: String }],
   assessmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assessment' },
+  quizMarks: Number,
+  quizTotal: Number,
   score: { type: Number, default: null },
   createdAt: { type: Date, default: Date.now, index: true },
   updatedAt: { type: Date, default: Date.now }

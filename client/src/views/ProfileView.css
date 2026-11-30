@@ -1,0 +1,94 @@
+.profile-settings {
+  display: grid;
+  gap: 20px;
+  max-width: 800px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.profile-overview,
+.profile-details {
+  padding: clamp(16px, 4vw, 28px);
+}
+
+.profile-overview {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  background: linear-gradient(135deg, var(--bg-card), var(--primary-light));
+}
+
+.profile-avatar {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: var(--button-bg);
+  color: white;
+  font-weight: 800;
+  font-size: 1.4rem;
+}
+
+.profile-overview h2,
+.profile-details h3 {
+  margin: 0;
+}
+
+.profile-overview p {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+}
+
+.profile-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.profile-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 14px;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.profile-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.profile-form input[readonly] {
+  color: var(--text-muted);
+  background: var(--bg-card-hover);
+}
+
+.profile-bio {
+  grid-column: 1 / -1;
+}
+
+.profile-bio textarea {
+  resize: vertical;
+}
+
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-notice,
+.profile-error {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.profile-notice { color: var(--emerald); }
+.profile-error { color: var(--rose); }

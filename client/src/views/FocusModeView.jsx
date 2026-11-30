@@ -1,47 +1,180 @@
-/**
- * BROWSER SECURITY LIMITATION NOTICE:
- * In standard desktop web applications (running inside Google Chrome, Firefox, Edge, Safari),
- * client-side JavaScript execution is sandboxed within the current tab origin (e.g. localhost:3000).
- * Same-origin browser security policies prevent client-side web scripts from programmatically
- * closing, modifying, or blocking external tabs opened directly in the user's browser (e.g. youtube.com or instagram.com).
- *
- * To enforce web focus, StudyShield implements:
- * 1. Real tab-switch detection via Page Visibility API (`visibilitychange` / `document.hidden`).
- * 2. Real window-focus loss detection (`blur` / `focus`).
- * 3. Event deduplication using a timestamp lock to prevent double-counting single user actions.
- * 4. Progressive violation tracking (0 = ACTIVE, 1-2 = Warning Modal on return, 3 = AUTO-PAUSE session & stop timer).
- * 5. Persistent timestamp-based real study timer (restored on page refresh via localStorage).
- * 6. Controlled Educational YouTube Search inside StudyShield to keep students focused.
- */
-
 import React, { useState, useEffect, useRef } from 'react';
-import { Shield, Clock, Bot, Youtube, FileText, Lock, Play, Pause, Send, Plus, Trash2, X, AlertTriangle, RefreshCw, Smartphone, Globe } from 'lucide-react';
+import { Shield, Bot, Youtube, FileText, Play, Pause, Send, Plus, Trash2, X, AlertTriangle, Globe, Search } from 'lucide-react';
 import { api } from '../api';
+import StudyResources from '../components/StudyResources';
 
 const ACTIVE_SESSION_STORAGE_KEY = 'studyshield_active_session';
 
-const SYSTEM_APPS = [
-  { id: 'instagram.com', name: 'Instagram', icon: '📷', category: 'Social Media Website', type: 'WEBSITE' },
-  { id: 'youtube.com', name: 'YouTube (Unrestricted)', icon: '▶️', category: 'Video Streaming Website', type: 'WEBSITE' },
-  { id: 'snapchat.com', name: 'Snapchat', icon: '👻', category: 'Social Media Website', type: 'WEBSITE' },
-  { id: 'tiktok.com', name: 'TikTok', icon: '🎵', category: 'Short Video Website', type: 'WEBSITE' },
-  { id: 'facebook.com', name: 'Facebook', icon: '📘', category: 'Social Media Website', type: 'WEBSITE' },
-  { id: 'twitter.com', name: 'Twitter / X', icon: '🐦', category: 'Social Media Website', type: 'WEBSITE' },
-  { id: 'com.supercell.clashofclans', name: 'Clash of Clans', icon: '🎮', category: 'Gaming App', type: 'APP' },
-  { id: 'com.android.chrome', name: 'Chrome Browser', icon: '🌐', category: 'Web Browsing', type: 'APP' }
-];
+function renderInlineTokens(text) {
+  if (!text) return '';
+  const tokens = text.split(/(\*\*.*?\*\*|\*.*?\*|`.*?`|\$[^$]+?\$)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return <strong key={i} style={{ color: 'var(--text-main)', fontWeight: '700' }}>{tok.slice(2, -2)}</strong>;
+    }
+    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2 && !tok.startsWith('**')) {
+      return <em key={i} style={{ fontStyle: 'italic' }}>{tok.slice(1, -1)}</em>;
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return <code key={i} style={{ background: 'rgba(255, 255, 255, 0.12)', padding: '2px 6px', borderRadius: '4px', fontFamily: 'monospace', fontSize: '0.82rem', color: '#38bdf8' }}>{tok.slice(1, -1)}</code>;
+    }
+    if (tok.startsWith('$') && tok.endsWith('$') && tok.length > 2) {
+      return <span key={i} style={{ fontFamily: 'monospace', background: 'var(--primary-light)', color: 'var(--accent)', padding: '1px 6px', borderRadius: '4px', fontSize: '0.84rem' }}>{tok.slice(1, -1)}</span>;
+    }
+    return tok;
+  });
+}
 
-export default function FocusModeView({ session, onSessionCompleted, onCancelSession, isPhoneFrame }) {
+function TutorMarkdownMessage({ content }) {
+  if (!content) return null;
+
+  const parts = content.split(/(```[\s\S]*?```)/g);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', color: 'var(--text-main)', fontSize: '0.88rem', lineHeight: '1.6' }}>
+      {parts.map((part, pIdx) => {
+        if (part.startsWith('```') && part.endsWith('```')) {
+          const firstLineEnd = part.indexOf('\n');
+          const lang = firstLineEnd !== -1 ? part.slice(3, firstLineEnd).trim() : '';
+          const codeText = firstLineEnd !== -1 ? part.slice(firstLineEnd + 1, -3) : part.slice(3, -3);
+
+          return (
+            <div key={pIdx} style={{ margin: '8px 0', borderRadius: '10px', overflow: 'hidden', border: '1px solid rgba(255, 255, 255, 0.12)', background: '#0b0f19' }}>
+              <div style={{ background: 'rgba(255, 255, 255, 0.05)', padding: '5px 12px', fontSize: '0.7rem', fontWeight: '700', color: 'var(--accent)', textTransform: 'uppercase' }}>
+                {lang || 'CODE'}
+              </div>
+              <pre style={{ margin: 0, padding: '12px 14px', overflowX: 'auto', fontSize: '0.82rem', fontFamily: 'monospace', color: '#e2e8f0', lineHeight: '1.5' }}>
+                <code>{codeText.replace(/\r?\n$/, '')}</code>
+              </pre>
+            </div>
+          );
+        }
+
+        const lines = part.split('\n');
+        const renderedNodes = [];
+        let tableBuffer = [];
+
+        const flushTable = (key) => {
+          if (tableBuffer.length === 0) return;
+          const tableRows = tableBuffer.map(r => r.split('|').map(c => c.trim()).filter((cell, idx, arr) => Boolean(cell !== undefined) && idx > 0 && idx < arr.length - 1));
+          const headerRow = tableRows[0] || [];
+          const dataRows = tableRows.slice(2);
+
+          renderedNodes.push(
+            <div key={key} style={{ margin: '10px 0', overflowX: 'auto', borderRadius: '10px', border: '1px solid var(--glass-border)', background: 'rgba(0,0,0,0.25)' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ background: 'rgba(255,255,255,0.06)', borderBottom: '1px solid var(--glass-border)' }}>
+                    {headerRow.map((h, hIdx) => (
+                      <th key={hIdx} style={{ padding: '8px 12px', fontWeight: '700', color: 'var(--primary)' }}>
+                        {renderInlineTokens(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {dataRows.map((row, rIdx) => (
+                    <tr key={rIdx} style={{ borderBottom: rIdx < dataRows.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none', background: rIdx % 2 === 1 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} style={{ padding: '8px 12px', color: 'var(--text-main)' }}>
+                          {renderInlineTokens(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+          tableBuffer = [];
+        };
+
+        lines.forEach((line, lIdx) => {
+          const trimmed = line.trim();
+
+          if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+            tableBuffer.push(trimmed);
+            return;
+          } else if (tableBuffer.length > 0) {
+            flushTable(`tbl_${pIdx}_${lIdx}`);
+          }
+
+          if (!trimmed) {
+            renderedNodes.push(<div key={`sp_${lIdx}`} style={{ height: '6px' }} />);
+            return;
+          }
+
+          if (/^(\-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+            renderedNodes.push(<hr key={`hr_${lIdx}`} style={{ border: 'none', borderTop: '1px solid var(--glass-border)', margin: '10px 0' }} />);
+            return;
+          }
+
+          if (trimmed.startsWith('>')) {
+            renderedNodes.push(
+              <blockquote key={`bq_${lIdx}`} style={{ margin: '6px 0', padding: '6px 14px', borderLeft: '3px solid var(--primary)', background: 'var(--primary-light)', borderRadius: '0 8px 8px 0', fontStyle: 'italic' }}>
+                {renderInlineTokens(trimmed.replace(/^>\s*/, ''))}
+              </blockquote>
+            );
+            return;
+          }
+
+          if (trimmed.startsWith('#')) {
+            const hMatch = trimmed.match(/^#+/);
+            const level = hMatch ? hMatch[0].length : 1;
+            const headerText = trimmed.replace(/^#+\s*/, '');
+            const fontSize = level === 1 ? '1.15rem' : level === 2 ? '1.02rem' : '0.94rem';
+            renderedNodes.push(
+              <div key={`h_${lIdx}`} style={{ fontWeight: '800', fontSize, color: 'var(--primary)', marginTop: '8px', marginBottom: '2px', letterSpacing: '-0.01em' }}>
+                {renderInlineTokens(headerText)}
+              </div>
+            );
+            return;
+          }
+
+          const listMatch = trimmed.match(/^([-*+]|\d+\.)\s+(.*)$/);
+          if (listMatch) {
+            const marker = listMatch[1];
+            const text = listMatch[2];
+            renderedNodes.push(
+              <div key={`li_${lIdx}`} style={{ display: 'flex', gap: '8px', marginLeft: '6px', alignItems: 'flex-start' }}>
+                <span style={{ color: 'var(--primary)', fontWeight: '700', fontSize: '0.85rem', minWidth: '14px' }}>
+                  {marker.endsWith('.') ? marker : '•'}
+                </span>
+                <div style={{ flex: 1 }}>{renderInlineTokens(text)}</div>
+              </div>
+            );
+            return;
+          }
+
+          renderedNodes.push(
+            <div key={`p_${lIdx}`}>
+              {renderInlineTokens(trimmed)}
+            </div>
+          );
+        });
+
+        if (tableBuffer.length > 0) {
+          flushTable(`tbl_end_${pIdx}`);
+        }
+
+        return <React.Fragment key={pIdx}>{renderedNodes}</React.Fragment>;
+      })}
+    </div>
+  );
+}
+
+const INTERRUPTION_MS = 60_000;
+
+export default function FocusModeView({ session, onSessionCompleted, onCancelSession, onFocusEnded }) {
   const sessId = session._id || session.id;
 
-  // Session Status: 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED'
   const [sessionStatus, setSessionStatus] = useState('ACTIVE');
   const sessionStatusRef = useRef('ACTIVE');
 
   useEffect(() => {
     sessionStatusRef.current = sessionStatus;
   }, [sessionStatus]);
-  
+
   // Timestamps for real timer persistence
   const [startTimeMs, setStartTimeMs] = useState(Date.now());
   const [accumulatedPauseMs, setAccumulatedPauseMs] = useState(0);
@@ -49,35 +182,40 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
 
   // Focus Violations: { count: number, events: [] }
   const [focusViolations, setFocusViolations] = useState({ count: 0, events: [] });
+  const focusViolationsRef = useRef(focusViolations);
   const [showWarningModal, setShowWarningModal] = useState(false);
-  const [showPausedModal, setShowPausedModal] = useState(false);
+  const [outcomeSaveStatus, setOutcomeSaveStatus] = useState('saving');
+  const [outcomeSaveError, setOutcomeSaveError] = useState('');
+  const [endError, setEndError] = useState('');
+  const isInvalid = sessionStatus === 'INVALID';
+  const isInterrupted = sessionStatus === 'INTERRUPTED';
+  const focusEnded = isInvalid || isInterrupted;
+  const awaySinceRef = useRef(null);
 
   // Time & Timer state
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Tab & In-App UI state
-  const [activeTab, setActiveTab] = useState('tutor'); // 'tutor' | 'youtube' | 'notes' | 'browser'
-  const [blockedOverlayApp, setBlockedOverlayApp] = useState(null);
-  const [activeForegroundPkg, setActiveForegroundPkg] = useState('com.studyshield.app');
+  const [activeTab, setActiveTab] = useState('tutor'); // 'tutor' | 'youtube' | 'notes' | 'resources'
 
-  // In-App Restricted Web Browser State
-  const [browserUrlInput, setBrowserUrlInput] = useState('https://wikipedia.org');
-  const [browserActiveUrl, setBrowserActiveUrl] = useState('https://wikipedia.org');
-  const [browserBlocked, setBrowserBlocked] = useState(false);
-  const [browserBlockedDomain, setBrowserBlockedDomain] = useState('');
-
-  // Deduplication lock timestamp ref (500ms debounce)
-  const lastViolationTimeRef = useRef(0);
+  const messagesEndRef = useRef(null);
 
   // AI Tutor State
+  const [tutorKnowledgeLevel, setTutorKnowledgeLevel] = useState(session.knowledgeLevel || 'Beginner');
   const [tutorMessages, setTutorMessages] = useState([
     {
       role: 'assistant',
-      content: `Hello! 👋 I'm your StudyShield AI Tutor for **${session.topic}**.\n\nTarget Goal: **"${(session.learningGoal || 'Master concepts').replace(/^["'\s]+|["'\s]+$/g, '')}"**\n\nHow can I help you today? You can ask me to explain concepts, write code snippets, solve math problems, or test your knowledge!`
+      content: `What would you like to learn about **${session.subtopic?.trim() || session.topic}**?\n\nAsk a question, work through an example, or try a practice problem.`
     }
   ]);
   const [tutorInput, setTutorInput] = useState('');
   const [tutorLoading, setTutorLoading] = useState(false);
+
+  useEffect(() => {
+    if (activeTab === 'tutor') {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [tutorMessages, tutorLoading, activeTab]);
 
   // YouTube State
   const [ytQuery, setYtQuery] = useState(session.topic);
@@ -102,6 +240,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
     let accPause = 0;
     let pauseAt = null;
     let status = 'ACTIVE';
+    let awaySince = null;
     let violations = { count: 0, events: [] };
 
     if (stored) {
@@ -112,6 +251,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
           accPause = parsed.accumulatedPauseMs || 0;
           pauseAt = parsed.pausedAtMs || null;
           status = parsed.status || 'ACTIVE';
+          awaySince = parsed.awaySince || null;
           violations = parsed.focusViolations || { count: 0, events: [] };
         }
       } catch (e) {
@@ -123,12 +263,22 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
     setAccumulatedPauseMs(accPause);
     setPausedAtMs(pauseAt);
     setSessionStatus(status);
+    focusViolationsRef.current = violations;
     setFocusViolations(violations);
 
-    if (violations.count >= 3) {
-      handleAutoEndOnViolationLimit(violations);
+    const expiredAway = status === 'ACTIVE' && awaySince && Date.now() - awaySince >= INTERRUPTION_MS;
+    if (violations.count >= 3 || status === 'INTERRUPTED' || expiredAway) {
+      const outcome = violations.count >= 3 ? 'INVALID' : 'INTERRUPTED';
+      const endedAt = pauseAt || awaySince || Date.now();
+      sessionStatusRef.current = outcome;
+      setSessionStatus(outcome);
+      setPausedAtMs(endedAt);
+      setShowWarningModal(true);
+      saveSessionToStorage({ startTimeMs: start, accumulatedPauseMs: accPause, status: outcome, pausedAtMs: endedAt });
+      saveFocusOutcome(outcome, start, accPause, endedAt);
       return;
     }
+    awaySinceRef.current = document.hidden ? awaySince : null;
 
     attemptFullscreen();
 
@@ -152,12 +302,14 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
       topic: session.topic,
       subtopic: session.subtopic,
       learningGoal: session.learningGoal,
+      knowledgeLevel: session.knowledgeLevel,
       plannedDuration: session.plannedDuration,
       startTimeMs,
       accumulatedPauseMs,
       pausedAtMs,
       status: sessionStatus,
-      focusViolations,
+      focusViolations: focusViolationsRef.current,
+      awaySince: awaySinceRef.current,
       ...updatedFields
     };
     localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
@@ -183,7 +335,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
     if (sessionStatus === 'ACTIVE') {
       interval = setInterval(() => {
         calcElapsed();
-        saveSessionToStorage();
+        if (sessionStatusRef.current === 'ACTIVE') saveSessionToStorage();
       }, 1000);
     }
 
@@ -192,97 +344,107 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
     };
   }, [sessionStatus, startTimeMs, accumulatedPauseMs, pausedAtMs]);
 
-  // 3. EVENT DEDUPLICATION & REAL FOCUS MONITORING
-  const recordViolation = (type) => {
-    if (sessionStatusRef.current !== 'ACTIVE') return;
+  useEffect(() => {
+    let wasHidden = document.hidden;
+    let awayTimer;
 
-    const now = Date.now();
-    // 500ms lock window deduplication (prevents blur + visibilitychange double counting)
-    if (now - lastViolationTimeRef.current < 500) {
+    function interruptIfOverdue() {
+      const awaySince = awaySinceRef.current;
+      if (!awaySince || sessionStatusRef.current !== 'ACTIVE' || Date.now() - awaySince < INTERRUPTION_MS) return;
+      finishFocusOutcome('INTERRUPTED', awaySince);
+    }
+
+    function finishFocusOutcome(status, endedAt) {
+      awaySinceRef.current = null;
+      sessionStatusRef.current = status;
+      setSessionStatus(status);
+      setPausedAtMs(endedAt);
+      setShowWarningModal(true);
+      saveSessionToStorage({ status, pausedAtMs: endedAt });
+      saveFocusOutcome(status, startTimeMs, accumulatedPauseMs, endedAt);
+    }
+
+    function scheduleInterrupt() {
+      clearTimeout(awayTimer);
+      if (awaySinceRef.current) {
+        const remaining = Math.max(0, INTERRUPTION_MS - (Date.now() - awaySinceRef.current));
+        awayTimer = setTimeout(interruptIfOverdue, remaining);
+      }
+    }
+
+    function handleVisibilityChange() {
+      const hidden = document.hidden;
+      if (hidden === wasHidden) return;
+      wasHidden = hidden;
+      if (!hidden) {
+        clearTimeout(awayTimer);
+        interruptIfOverdue();
+        if (awaySinceRef.current) {
+          awaySinceRef.current = null;
+          if (sessionStatusRef.current === 'ACTIVE') saveSessionToStorage();
+        }
+        return;
+      }
+      if (sessionStatusRef.current !== 'ACTIVE') return;
+
+      const now = Date.now();
+      const previous = focusViolationsRef.current;
+      const next = {
+        count: previous.count + 1,
+        events: [...previous.events, { type: 'TAB_SWITCH_LEAVE', timestamp: new Date(now).toISOString() }]
+      };
+      focusViolationsRef.current = next;
+      setFocusViolations(next);
+      setShowWarningModal(true);
+
+      if (next.count >= 3) {
+        finishFocusOutcome('INVALID', now);
+      } else {
+        awaySinceRef.current = now;
+        saveSessionToStorage();
+        scheduleInterrupt();
+      }
+    }
+
+    if (wasHidden) scheduleInterrupt();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearTimeout(awayTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [sessId, sessionStatus, startTimeMs, accumulatedPauseMs, pausedAtMs]);
+
+  async function saveFocusOutcome(status, startedAt, pausedMs, endedAt) {
+    setOutcomeSaveStatus('saving');
+    setOutcomeSaveError('');
+    const actualMinutes = Math.max(0, Math.round((endedAt - startedAt - pausedMs) / 600) / 100);
+    try {
+      const save = status === 'INVALID' ? api.invalidateSession : api.interruptSession;
+      await save(sessId, actualMinutes, focusViolationsRef.current.count);
+      setOutcomeSaveStatus('saved');
+    } catch (error) {
+      setOutcomeSaveError(error.message);
+      setOutcomeSaveStatus('failed');
+    }
+  }
+
+  function handleWarningAction() {
+    if (!focusEnded) {
+      setShowWarningModal(false);
+      attemptFullscreen();
       return;
     }
-    lastViolationTimeRef.current = now;
 
-    const eventObj = { type, timestamp: new Date().toISOString() };
-
-    setFocusViolations(prev => {
-      if (prev.count >= 3) {
-        return { count: 3, events: prev.events };
-      }
-
-      const nextCount = Math.min(3, prev.count + 1);
-      const nextEvents = [...prev.events, eventObj];
-      const nextViolations = { count: nextCount, events: nextEvents };
-
-      saveSessionToStorage({ focusViolations: nextViolations });
-
-      if (nextCount >= 3) {
-        handleAutoEndOnViolationLimit(nextViolations);
-      } else {
-        setShowWarningModal(true);
-      }
-      return nextViolations;
-    });
-  };
-
-  // Automatic End Session when 3 violations limit is reached
-  const handleAutoEndOnViolationLimit = async (violations) => {
-    setSessionStatus('CANCELLED');
-    sessionStatusRef.current = 'CANCELLED';
-    setShowWarningModal(false);
-    setShowPausedModal(false);
+    if (outcomeSaveStatus === 'failed') {
+      saveFocusOutcome(sessionStatus, startTimeMs, accumulatedPauseMs, pausedAtMs);
+      return;
+    }
 
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
-
-    localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
-
-    const actualMins = Math.max(1, Math.round(elapsedSeconds / 60));
-
-    try {
-      await api.cancelSession(sessId, actualMins);
-    } catch (e) {
-      console.error('Failed to sync cancelled session status with backend', e);
-    } finally {
-      if (onCancelSession) {
-        onCancelSession(sessId, actualMins);
-      } else if (onSessionCompleted) {
-        onSessionCompleted(sessId, actualMins, true);
-      }
-    }
-  };
-
-  // 4. CLEAN EVENT LISTENERS SETUP & CLEANUP
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if ((document.hidden || document.visibilityState === 'hidden') && sessionStatusRef.current === 'ACTIVE') {
-        recordViolation('TAB_SWITCH');
-      }
-    };
-
-    const handleWindowBlur = () => {
-      if (sessionStatusRef.current === 'ACTIVE') {
-        recordViolation('WINDOW_BLUR');
-      }
-    };
-
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement && sessionStatusRef.current === 'ACTIVE') {
-        recordViolation('FULLSCREEN_EXIT');
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleWindowBlur);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleWindowBlur);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, []);
+    onFocusEnded();
+  }
 
   // 5. RESUME FOCUS HANDLER
   const handleResumeFocus = async () => {
@@ -297,7 +459,6 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
     setPausedAtMs(null);
     setSessionStatus('ACTIVE');
     setShowWarningModal(false);
-    setShowPausedModal(false);
 
     attemptFullscreen();
 
@@ -317,14 +478,16 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
 
   // 6. TOGGLE MANUAL PAUSE/RESUME
   const handleToggleManualPause = async () => {
+    if (focusEnded) return;
     if (sessionStatus === 'ACTIVE') {
       const now = Date.now();
+      sessionStatusRef.current = 'PAUSED';
       setSessionStatus('PAUSED');
       setPausedAtMs(now);
       const actualMins = Math.max(1, Math.round(elapsedSeconds / 60));
       try {
         await api.updateSessionStatus(sessId, 'PAUSED', actualMins);
-      } catch (e) {}
+      } catch (e) { }
       saveSessionToStorage({ status: 'PAUSED', pausedAtMs: now });
     } else {
       handleResumeFocus();
@@ -333,30 +496,28 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
 
   // 7. END SESSION HANDLER
   const handleEndSession = async (isCompleted = true) => {
+    if (!['ACTIVE', 'PAUSED'].includes(sessionStatusRef.current)) return;
+    sessionStatusRef.current = isCompleted ? 'COMPLETING' : 'CANCELLED';
     if (document.fullscreenElement && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
+      document.exitFullscreen().catch(() => { });
     }
 
-    localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
-
     const plannedSecs = (session.plannedDuration || 45) * 60;
-    const actualMins = Math.max(1, Math.round(elapsedSeconds / 60));
+    const actualMins = Math.round(elapsedSeconds * 100 / 60) / 100;
     const isEarly = elapsedSeconds < plannedSecs;
+    setEndError('');
 
     try {
       if (isCompleted) {
-        await api.completeSession(sessId, actualMins, isEarly);
+        const result = await api.completeSession(sessId, actualMins, isEarly);
+        localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+        onSessionCompleted(result.session);
       } else {
-        await api.cancelSession(sessId, actualMins);
+        await onCancelSession(sessId, actualMins);
       }
-    } catch (e) {
-      console.error('Failed to update final session state', e);
-    } finally {
-      if (isCompleted && onSessionCompleted) {
-        onSessionCompleted(sessId, actualMins, isEarly);
-      } else if (onCancelSession) {
-        onCancelSession(sessId, actualMins);
-      }
+    } catch (error) {
+      sessionStatusRef.current = sessionStatus;
+      setEndError(error.message || 'Could not end the session. Please try again.');
     }
   };
 
@@ -388,6 +549,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
       setYtMetadata({
         isFallback: data.isFallback,
         isQuotaExceeded: data.isQuotaExceeded,
+        isBlocked: data.isBlocked,
         message: data.message,
         count: data.count
       });
@@ -419,50 +581,45 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
     }
   };
 
-  const handleNavigateInAppBrowser = (targetUrl) => {
-    const raw = targetUrl.trim().toLowerCase();
-    if (!raw) return;
+  const handleSendTutorMessage = async (e, customText) => {
+    if (e) e.preventDefault();
+    const textToSend = customText !== undefined ? customText : tutorInput;
+    if (!textToSend || !textToSend.trim() || tutorLoading) return;
 
-    const cleanDomain = raw.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
-    const blockedAppsList = session.blockedApps || ['Instagram', 'YouTube', 'Snapchat', 'Games', 'TikTok', 'Twitter'];
-    const blockedWebsitesList = session.blockedWebsites || ['instagram.com', 'youtube.com', 'tiktok.com', 'snapchat.com', 'twitter.com', 'facebook.com'];
-
-    const isRestricted = blockedAppsList.some(b => cleanDomain.includes(b.toLowerCase()) || b.toLowerCase().includes(cleanDomain)) ||
-      blockedWebsitesList.some(b => cleanDomain.includes(b.toLowerCase()) || b.toLowerCase().includes(cleanDomain)) ||
-      /instagram|youtube|tiktok|snapchat|facebook|twitter|reddit|netflix/.test(cleanDomain);
-
-    if (isRestricted) {
-      setBrowserBlocked(true);
-      setBrowserBlockedDomain(cleanDomain);
-      setBrowserActiveUrl(raw);
-    } else {
-      setBrowserBlocked(false);
-      setBrowserBlockedDomain('');
-      setBrowserActiveUrl(raw.startsWith('http') ? raw : `https://${raw}`);
-    }
-  };
-
-  const handleSendTutorMessage = async (e) => {
-    e.preventDefault();
-    if (!tutorInput.trim() || tutorLoading) return;
-
-    const userText = tutorInput;
+    const userText = textToSend.trim();
     setTutorInput('');
     setTutorMessages(prev => [...prev, { role: 'user', content: userText }]);
     setTutorLoading(true);
+
+    const abortController = new AbortController();
+    const clientTimeout = setTimeout(() => abortController.abort(), 30000);
 
     try {
       const response = await api.sendTutorMessage({
         topic: session.topic,
         subtopic: session.subtopic,
         learningGoal: session.learningGoal,
+        knowledgeLevel: tutorKnowledgeLevel || session.knowledgeLevel || 'Beginner',
         message: userText,
         sessionId: sessId
-      });
-      setTutorMessages(prev => [...prev, { role: 'assistant', content: response.reply }]);
+      }, { signal: abortController.signal });
+
+      setTutorMessages(prev => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: response.reply
+        }
+      ]);
     } catch (err) {
-      setTutorMessages(prev => [...prev, { role: 'assistant', content: 'Sorry, I encountered an issue. Please try again.' }]);
+      if (!customText) setTutorInput(current => current || userText);
+      let errorMsg = err.message || 'Sorry, I encountered an issue connecting to the AI Tutor. Please try again.';
+      if (err.name === 'AbortError' || err.message?.includes('aborted') || err.message?.includes('timed out')) {
+        errorMsg = 'Request timed out after 30 seconds. Please check your network and try asking again.';
+      }
+      setTutorMessages(prev => [...prev, { role: 'assistant', content: `⚠️ **AI Tutor Notice:** ${errorMsg}`, isError: true }]);
     } finally {
+      clearTimeout(clientTimeout);
       setTutorLoading(false);
     }
   };
@@ -500,9 +657,9 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%', maxWidth: '1100px', margin: '0 auto' }}>
-      
-      {/* 1. WARNING MODAL FOR VIOLATIONS 1 OR 2 */}
-      {showWarningModal && sessionStatus === 'ACTIVE' && focusViolations.count < 3 && (
+
+      {/* Focus violation warning and final outcome */}
+      {showWarningModal && (
         <div style={{
           position: 'fixed',
           top: 0, left: 0, right: 0, bottom: 0,
@@ -515,7 +672,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
           padding: '24px',
           textAlign: 'center'
         }}>
-          <div className="glass-panel glass-glow" style={{ maxWidth: '440px', width: '100%', padding: '28px' }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="violation-title" className="glass-panel glass-glow" style={{ maxWidth: '440px', width: '100%', padding: '28px' }}>
             <div style={{
               width: '64px', height: '64px', borderRadius: '50%',
               background: 'rgba(245, 158, 11, 0.2)', border: '2px solid #f59e0b',
@@ -525,15 +682,19 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
             </div>
 
             <span className="badge badge-amber" style={{ marginBottom: '10px' }}>
-              FOCUS MODE WARNING
+              {isInvalid ? 'Focus violation limit reached' : 'Focus mode warning'}
             </span>
 
-            <h3 style={{ fontSize: '1.4rem', fontWeight: '800', margin: '8px 0', color: '#fff' }}>
-              You Left StudyShield
+            <h3 id="violation-title" style={{ fontSize: '1.4rem', fontWeight: '800', margin: '8px 0', color: '#fff' }}>
+              {isInvalid ? 'Invalid session' : isInterrupted ? 'Interrupted session' : 'You left the StudyShield tab'}
             </h3>
 
             <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: '1.5', marginBottom: '20px' }}>
-              You left StudyShield during your active study session for <strong>{session.topic}</strong>.
+              {isInvalid
+                ? 'Three focus violations ended this session. It will appear in Progress & Mastery.'
+                : isInterrupted
+                  ? 'You were away from the StudyShield tab for at least 60 seconds.'
+                  : <>You switched away while studying <strong>{session.topic}</strong>. Return within 60 seconds to keep the session active.</>}
             </p>
 
             <div style={{
@@ -544,15 +705,18 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
               Focus Violations: {focusViolations.count} / 3
             </div>
 
+            {focusEnded && outcomeSaveError && <p role="alert">{outcomeSaveError}</p>}
             <button
-              onClick={() => {
-                setShowWarningModal(false);
-                attemptFullscreen();
-              }}
+              onClick={handleWarningAction}
+              disabled={focusEnded && outcomeSaveStatus === 'saving'}
               className="btn btn-primary"
               style={{ width: '100%', padding: '12px', fontSize: '0.95rem' }}
             >
-              Return to Study
+              {!focusEnded ? 'Return to Study' : {
+                saving: 'Saving session outcome…',
+                failed: 'Retry saving session',
+                saved: 'View Progress & Mastery'
+              }[outcomeSaveStatus]}
             </button>
           </div>
         </div>
@@ -566,7 +730,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
               <span className={`badge ${sessionStatus === 'ACTIVE' ? 'badge-cyan' : 'badge-amber'}`}>
-                {sessionStatus === 'ACTIVE' ? 'Focus Active' : 'Focus Paused'}
+                {isInvalid ? 'Invalid session' : isInterrupted ? 'Interrupted session' : sessionStatus === 'ACTIVE' ? 'Focus Active' : 'Focus Paused'}
               </span>
               <span className="badge badge-purple">{session.topic}</span>
               <span className={`badge ${focusViolations.count > 0 ? 'badge-rose' : 'badge-emerald'}`}>
@@ -592,6 +756,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 onClick={handleToggleManualPause}
+                disabled={focusEnded}
                 className="btn btn-secondary"
                 style={{ padding: '10px 14px' }}
                 title={sessionStatus === 'ACTIVE' ? 'Pause Session' : 'Resume Session'}
@@ -600,6 +765,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
               </button>
               <button
                 onClick={() => handleEndSession(true)}
+                disabled={focusEnded}
                 className="btn btn-accent"
                 style={{ padding: '10px 16px', fontSize: '0.85rem' }}
               >
@@ -609,6 +775,8 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
           </div>
         </div>
       </div>
+
+      {endError && <p role="alert" style={{ color: 'var(--rose)' }}>{endError}</p>}
 
       {/* Main Workspace Layout */}
       <div className="desktop-grid-workspace">
@@ -647,18 +815,19 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
             </button>
 
             <button
-              onClick={() => setActiveTab('browser')}
-              className={`btn ${activeTab === 'browser' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setActiveTab('resources')}
+              className={`btn ${activeTab === 'resources' ? 'btn-primary' : 'btn-secondary'}`}
               style={{ justifyContent: 'flex-start', padding: '10px 14px' }}
             >
               <Globe size={18} />
-              <span>In-App Web Browser</span>
+              <span>Study Resources</span>
             </button>
           </div>
 
           <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--glass-border)' }}>
             <button
               onClick={() => handleEndSession(false)}
+              disabled={focusEnded}
               className="btn btn-danger"
               style={{ width: '100%', padding: '10px', fontSize: '0.82rem' }}
             >
@@ -677,135 +846,90 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
                   <Bot size={20} color="var(--primary)" />
                   <h3 style={{ fontSize: '1.05rem', fontWeight: '700', margin: 0 }}>AI Tutor Chat</h3>
                 </div>
-                <span className="badge badge-emerald">Session Context Active</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <select
+                    value={tutorKnowledgeLevel}
+                    onChange={(e) => setTutorKnowledgeLevel(e.target.value)}
+                    style={{
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-main)',
+                      border: '1px solid var(--glass-border)',
+                      borderRadius: '8px',
+                      padding: '3px 8px',
+                      fontSize: '0.78rem',
+                      fontWeight: '700',
+                      cursor: 'pointer'
+                    }}
+                    title="Student Knowledge Level"
+                  >
+                    <option value="Beginner">Beginner</option>
+                    <option value="Intermediate">Intermediate</option>
+                    <option value="Advanced">Advanced</option>
+                  </select>
+                </div>
               </div>
 
               {/* Chat Messages */}
-              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '380px', paddingRight: '4px' }}>
+              <div style={{
+                flex: 1,
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                minHeight: '340px',
+                maxHeight: '480px',
+                paddingRight: '6px',
+                scrollBehavior: 'smooth'
+              }}>
                 {tutorMessages.map((msg, idx) => (
                   <div
                     key={idx}
                     style={{
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                      maxWidth: '85%',
-                      padding: '12px 16px',
-                      borderRadius: '14px',
+                      maxWidth: msg.role === 'user' ? '80%' : '94%',
+                      padding: '14px 18px',
+                      borderRadius: '16px',
                       background: msg.role === 'user'
                         ? 'var(--primary-light)'
-                        : 'var(--bg-surface)',
-                      border: `1px solid ${msg.role === 'user' ? 'var(--glass-border-hover)' : 'var(--glass-border)'}`,
-                      fontSize: '0.88rem',
-                      lineHeight: '1.5'
+                        : msg.isError
+                          ? 'rgba(239, 68, 68, 0.12)'
+                          : 'var(--bg-surface)',
+                      border: `1px solid ${msg.role === 'user' ? 'var(--glass-border-hover)' : msg.isError ? 'rgba(239, 68, 68, 0.35)' : 'var(--glass-border)'}`,
+                      boxShadow: msg.role === 'user' ? '0 2px 8px var(--primary-glow)' : '0 2px 8px rgba(0,0,0,0.2)'
                     }}
                   >
-                    <div style={{ fontSize: '0.7rem', fontWeight: '700', color: msg.role === 'user' ? 'var(--primary)' : 'var(--accent)', marginBottom: '3px' }}>
-                      {msg.role === 'user' ? 'You' : 'AI Tutor'}
+                    <div style={{
+                      fontSize: '0.72rem',
+                      fontWeight: '800',
+                      color: msg.role === 'user' ? 'var(--primary)' : msg.isError ? '#ef4444' : 'var(--accent)',
+                      marginBottom: '6px',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em'
+                    }}>
+                      {msg.role === 'user' ? 'You' : 'StudyShield AI Tutor'}
                     </div>
-                    <div>
-                      {(() => {
-                        if (!msg.content) return null;
-                        const cleaned = msg.content
-                          .replace(/\\"/g, '"')
-                          .replace(/\\'/g, "'")
-                          .replace(/\*"\s*(.*?)\s*"\*/g, '"$1"')
-                          .replace(/\*'\s*(.*?)\s*'\*/g, "'$1'")
-                          .replace(/\\\//g, '/')
-                          .replace(/\\\\/g, '\\');
-
-                        const blocks = cleaned.split(/(```[\s\S]*?```)/g);
-
-                        return (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                            {blocks.map((block, bIdx) => {
-                              if (block.startsWith('```') && block.endsWith('```')) {
-                                const firstLineEnd = block.indexOf('\n');
-                                const codeText = firstLineEnd !== -1 ? block.slice(firstLineEnd + 1, -3) : block.slice(3, -3);
-                                const lang = firstLineEnd !== -1 ? block.slice(3, firstLineEnd).trim() : '';
-
-                                return (
-                                  <div key={bIdx} style={{ margin: '6px 0', borderRadius: '8px', overflow: 'hidden', border: '1px solid rgba(255, 255, 255, 0.1)', background: '#090d16' }}>
-                                    {lang && (
-                                      <div style={{ background: 'rgba(255, 255, 255, 0.05)', padding: '4px 10px', fontSize: '0.68rem', fontWeight: '700', color: 'var(--accent)', textTransform: 'uppercase' }}>
-                                        {lang}
-                                      </div>
-                                    )}
-                                    <pre style={{ margin: 0, padding: '10px 12px', overflowX: 'auto', fontSize: '0.8rem', fontFamily: 'monospace', color: '#e2e8f0', lineHeight: '1.4' }}>
-                                      <code>{codeText.trim()}</code>
-                                    </pre>
-                                  </div>
-                                );
-                              }
-
-                              const lines = block.split('\n');
-                              return (
-                                <React.Fragment key={bIdx}>
-                                  {lines.map((line, lIdx) => {
-                                    let trimmed = line.trim();
-                                    if (!trimmed) return <div key={lIdx} style={{ height: '4px' }} />;
-
-                                    if (trimmed.startsWith('#')) {
-                                      const headerText = trimmed.replace(/^#+\s*/, '').replace(/\*\*/g, '').replace(/\$/g, '');
-                                      return (
-                                        <div key={lIdx} style={{ fontWeight: '700', fontSize: '0.92rem', color: 'var(--primary)', marginTop: '6px', marginBottom: '2px' }}>
-                                          {headerText}
-                                        </div>
-                                      );
-                                    }
-
-                                    const isBullet = /^(?:[-*]|\d+\.)\s+/.test(trimmed);
-                                    let listSymbol = '•';
-                                    if (isBullet) {
-                                      const numMatch = trimmed.match(/^(\d+\.)\s+/);
-                                      if (numMatch) {
-                                        listSymbol = numMatch[1];
-                                      }
-                                      trimmed = trimmed.replace(/^(?:[-*]|\d+\.)\s+/, '');
-                                    }
-
-                                    const inlineTokens = trimmed.split(/(\*\*.*?\*\*|\*.*?\*|`.*?`)/g);
-                                    const elements = inlineTokens.map((token, tIdx) => {
-                                      if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
-                                        return <strong key={tIdx} style={{ color: 'var(--text-main)', fontWeight: '700' }}>{token.slice(2, -2)}</strong>;
-                                      }
-                                      if (token.startsWith('*') && token.endsWith('*') && token.length > 2 && !token.startsWith('**')) {
-                                        return <em key={tIdx} style={{ color: 'var(--text-main)', fontStyle: 'italic' }}>{token.slice(1, -1)}</em>;
-                                      }
-                                      if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
-                                        return <code key={tIdx} style={{ background: 'rgba(255, 255, 255, 0.1)', padding: '2px 5px', borderRadius: '4px', fontFamily: 'monospace', fontSize: '0.82rem', color: '#38bdf8' }}>{token.slice(1, -1)}</code>;
-                                      }
-                                      return token.replace(/[\$\\]/g, '');
-                                    });
-
-                                    if (isBullet) {
-                                      return (
-                                        <div key={lIdx} style={{ display: 'flex', gap: '8px', marginLeft: '6px', alignItems: 'flex-start' }}>
-                                          <span style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.85rem' }}>{listSymbol}</span>
-                                          <div style={{ flex: 1 }}>{elements}</div>
-                                        </div>
-                                      );
-                                    }
-
-                                    return (
-                                      <div key={lIdx}>
-                                        {elements}
-                                      </div>
-                                    );
-                                  })}
-                                </React.Fragment>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()}
-                    </div>
+                    <TutorMarkdownMessage content={msg.content} />
                   </div>
                 ))}
 
                 {tutorLoading && (
-                  <div style={{ alignSelf: 'flex-start', padding: '10px 14px', borderRadius: '14px', background: 'rgba(15, 23, 42, 0.8)', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                    AI Tutor is writing a response...
+                  <div style={{
+                    alignSelf: 'flex-start',
+                    padding: '12px 18px',
+                    borderRadius: '16px',
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--glass-border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    fontSize: '0.85rem',
+                    color: 'var(--text-muted)'
+                  }}>
+                    <div style={{ width: '14px', height: '14px', border: '2px solid var(--primary)', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                    <span>StudyShield AI is thinking...</span>
                   </div>
                 )}
+                <div ref={messagesEndRef} />
               </div>
 
               {/* Chat Input & Quick Action Chips */}
@@ -813,24 +937,38 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
                 <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
                   <button
                     type="button"
-                    onClick={() => { setTutorInput('Give me a Hint'); }}
-                    style={{ fontSize: '0.72rem', padding: '4px 10px', borderRadius: '12px', background: 'rgba(99, 102, 241, 0.15)', border: '1px solid rgba(99, 102, 241, 0.3)', color: '#818cf8', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                    onClick={(e) => handleSendTutorMessage(e, 'Give me a progressive hint to help me think through this concept')}
+                    style={{ fontSize: '0.72rem', padding: '5px 12px', borderRadius: '12px', background: 'var(--primary-light)', border: '1px solid var(--glass-border)', color: 'var(--primary)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
                   >
                     💡 Hint
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setTutorInput('Give me a Real-World Example'); }}
-                    style={{ fontSize: '0.72rem', padding: '4px 10px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                    onClick={(e) => handleSendTutorMessage(e, 'Can you share a practical, real-world example of how this is applied?')}
+                    style={{ fontSize: '0.72rem', padding: '5px 12px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
                   >
                     🧩 Real-World Example
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setTutorInput('Simplify this concept'); }}
-                    style={{ fontSize: '0.72rem', padding: '4px 10px', borderRadius: '12px', background: 'rgba(139, 92, 246, 0.15)', border: '1px solid rgba(139, 92, 246, 0.3)', color: '#c084fc', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                    onClick={(e) => handleSendTutorMessage(e, 'Could you simplify this concept into simpler terms with an everyday analogy?')}
+                    style={{ fontSize: '0.72rem', padding: '5px 12px', borderRadius: '12px', background: 'var(--accent-light)', border: '1px solid var(--glass-border)', color: 'var(--accent)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
                   >
                     🔍 Simplify
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleSendTutorMessage(e, `Show a clean, well-commented code implementation for this concept.`)}
+                    style={{ fontSize: '0.72rem', padding: '5px 12px', borderRadius: '12px', background: 'rgba(236, 72, 153, 0.15)', border: '1px solid rgba(236, 72, 153, 0.3)', color: '#f472b6', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
+                  >
+                    💻 Code Snippet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleSendTutorMessage(e, `Ask me a quick practice check question to test my understanding.`)}
+                    style={{ fontSize: '0.72rem', padding: '5px 12px', borderRadius: '12px', background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fbbf24', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
+                  >
+                    🧠 Test My Understanding
                   </button>
                 </div>
 
@@ -858,67 +996,189 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Youtube size={20} color="var(--rose)" />
                   <div>
-                    <h3 style={{ fontSize: '1.05rem', fontWeight: '700', margin: 0 }}>Controlled Educational Search</h3>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-                      Topic: <span style={{ color: 'var(--primary)', fontWeight: '600' }}>{session.topic}</span>
+                    <h3 style={{ fontSize: '1.05rem', fontWeight: '700', margin: 0 }}>Educational YouTube Video Search</h3>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
+                      Topic Filter: <span style={{ color: 'var(--primary)', fontWeight: '700' }}>{session.topic}</span>
                     </div>
                   </div>
                 </div>
                 <span className="badge badge-cyan">Controlled API</span>
               </div>
 
+              {/* YouTube Search Form */}
+              <form onSubmit={(e) => { e.preventDefault(); if (ytQuery.trim()) loadVideos(ytQuery); }} style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <input
+                    type="text"
+                    placeholder={`Search YouTube for educational videos on ${session.topic}...`}
+                    value={ytQuery}
+                    onChange={(e) => setYtQuery(e.target.value)}
+                    className="input-field"
+                    style={{ paddingLeft: '38px', fontSize: '0.88rem' }}
+                  />
+                  <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+                </div>
+                <button type="submit" className="btn btn-primary" style={{ padding: '0 18px', fontSize: '0.85rem' }} disabled={ytLoading}>
+                  <Search size={16} /> Search
+                </button>
+              </form>
+
+              {/* Quick Topic Search Chips */}
+              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
+                <button
+                  type="button"
+                  onClick={() => { const q = `${session.topic} Full Course`; setYtQuery(q); loadVideos(q); }}
+                  style={{ fontSize: '0.75rem', padding: '4px 10px', borderRadius: '12px', background: 'var(--primary-light)', border: '1px solid var(--glass-border-hover)', color: 'var(--primary)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
+                >
+                  🎓 {session.topic} Course
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { const q = `${session.topic} visual animation explanation`; setYtQuery(q); loadVideos(q); }}
+                  style={{ fontSize: '0.75rem', padding: '4px 10px', borderRadius: '12px', background: 'var(--accent-light)', border: '1px solid var(--glass-border-hover)', color: 'var(--accent)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
+                >
+                  🧩 Visualizer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { const q = `${session.topic} code implementation tutorial`; setYtQuery(q); loadVideos(q); }}
+                  style={{ fontSize: '0.75rem', padding: '4px 10px', borderRadius: '12px', background: 'var(--emerald-light)', border: '1px solid var(--glass-border-hover)', color: 'var(--emerald)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: '600' }}
+                >
+                  💻 Code Walkthrough
+                </button>
+              </div>
+
               {/* Disclaimer */}
               <div style={{
-                fontSize: '0.75rem', padding: '8px 12px', borderRadius: '8px',
-                background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.2)',
+                fontSize: '0.78rem', padding: '8px 12px', borderRadius: '8px',
+                background: 'var(--primary-light)', border: '1px solid var(--glass-border)',
                 color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '8px'
               }}>
-                <Shield size={14} color="var(--primary)" />
-                <span>StudyShield isolates educational video search. Unrestricted YouTube browsing and non-academic recommendations are blocked.</span>
+                <Shield size={16} color="var(--primary)" />
+                <span>StudyShield isolates educational video search. Searches automatically append study context so non-academic distraction is filtered out.</span>
               </div>
 
               {ytLoading && (
-                <div style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                  Searching educational videos...
+                <div style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                  Fetching strictly educational YouTube videos...
+                </div>
+              )}
+
+              {ytError && (
+                <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid var(--rose)', color: 'var(--rose)', fontSize: '0.85rem' }}>
+                  {ytError}
                 </div>
               )}
 
               {/* Video List */}
-              {!ytLoading && (
-                <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {!ytLoading && (ytMetadata?.isBlocked || ytVideos.length === 0) && (
+                <div style={{
+                  textAlign: 'center',
+                  padding: '24px 18px',
+                  background: 'rgba(239, 68, 68, 0.08)',
+                  border: '1px solid rgba(239, 68, 68, 0.25)',
+                  borderRadius: 'var(--radius-md)',
+                  color: '#f87171'
+                }}>
+                  <div style={{ fontSize: '1.8rem', marginBottom: '8px' }}>🚫</div>
+                  <div style={{ fontWeight: '800', fontSize: '0.95rem', marginBottom: '6px' }}>
+                    {ytMetadata?.isBlocked ? 'Non-Academic Search Intercepted' : 'No Educational Videos Found'}
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#fca5a5', lineHeight: '1.5', maxWidth: '420px', margin: '0 auto' }}>
+                    {ytMetadata?.message || `Entertainment queries (TV serials, promos, movies, gaming) are blocked during focus mode. Search for academic topics like "${session.topic} tutorial" or "coding principles".`}
+                  </div>
+                </div>
+              )}
+
+              {!ytLoading && ytVideos.length > 0 && (
+                <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '340px' }}>
                   {ytVideos.map(video => (
                     <div
-                      key={video.id}
+                      key={video.id || video.videoId}
                       style={{
                         display: 'flex', gap: '12px', padding: '12px', borderRadius: 'var(--radius-sm)',
-                        background: 'rgba(15, 23, 42, 0.6)', border: '1px solid var(--glass-border)', alignItems: 'flex-start'
+                        background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', alignItems: 'center'
                       }}
                     >
                       <div style={{ position: 'relative', minWidth: '110px', width: '110px', height: '68px', borderRadius: '6px', overflow: 'hidden' }}>
                         <img src={video.thumbnail} alt={video.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        <span style={{ position: 'absolute', bottom: '4px', right: '4px', background: 'rgba(0,0,0,0.8)', color: '#fff', fontSize: '0.65rem', fontWeight: '700', padding: '2px 5px', borderRadius: '4px' }}>
+                        <span style={{ position: 'absolute', bottom: '4px', right: '4px', background: 'rgba(0,0,0,0.85)', color: '#fff', fontSize: '0.65rem', fontWeight: '700', padding: '2px 5px', borderRadius: '4px' }}>
                           {video.duration || '15 mins'}
                         </span>
                       </div>
-                      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        <h4 style={{ fontSize: '0.86rem', fontWeight: '700', margin: 0, color: 'var(--text-main)', lineHeight: '1.3' }}>
+                      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <h4 style={{ fontSize: '0.88rem', fontWeight: '700', margin: 0, color: 'var(--text-main)', lineHeight: '1.3' }}>
                           {video.title}
                         </h4>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontWeight: '500' }}>
                           {video.channelTitle}
                         </div>
                         <div style={{ marginTop: 'auto', display: 'flex', gap: '8px' }}>
                           <button
                             onClick={() => setActiveVideo(video)}
                             className="btn btn-primary"
-                            style={{ padding: '4px 10px', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                            style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px', minHeight: '30px' }}
                           >
-                            <Play size={12} /> Watch Educational Video
+                            <Play size={12} /> Watch Video
                           </button>
                         </div>
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Active Video Player Modal */}
+              {activeVideo && (
+                <div style={{
+                  position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                  background: 'rgba(15, 23, 42, 0.9)', backdropFilter: 'blur(10px)',
+                  zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px'
+                }}>
+                  <div className="glass-panel glass-glow" style={{ maxWidth: '780px', width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                      <h3 style={{ fontSize: '1.1rem', fontWeight: '800', color: '#fff', margin: 0, flex: 1, paddingRight: '12px' }}>
+                        {activeVideo.title}
+                      </h3>
+                      <button onClick={() => setActiveVideo(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+                        <X size={24} />
+                      </button>
+                    </div>
+
+                    <div style={{ width: '100%', height: '380px', borderRadius: '12px', overflow: 'hidden', background: '#000', marginBottom: '16px' }}>
+                      <iframe
+                        src={`https://www.youtube-nocookie.com/embed/${activeVideo.videoId || activeVideo.id}?autoplay=1&rel=0`}
+                        title={activeVideo.title}
+                        style={{ width: '100%', height: '100%', border: 0 }}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
+
+                    <div style={{ background: 'var(--bg-surface)', padding: '14px', borderRadius: '10px', border: '1px solid var(--glass-border)' }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: '700', color: 'var(--primary)', marginBottom: '6px' }}>
+                        Take Note for this Video:
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <input
+                          type="text"
+                          placeholder="Write key takeaways from this educational video..."
+                          value={quickVideoNote}
+                          onChange={(e) => setQuickVideoNote(e.target.value)}
+                          className="input-field"
+                          style={{ flex: 1, fontSize: '0.85rem' }}
+                        />
+                        <button
+                          onClick={() => handleSaveVideoNote(activeVideo)}
+                          className="btn btn-primary"
+                          style={{ padding: '0 16px', fontSize: '0.82rem' }}
+                          disabled={savingVideoNote}
+                        >
+                          Save Note
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -958,7 +1218,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
 
               <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 {notes.map(note => (
-                  <div key={note._id || note.id} style={{ padding: '12px', borderRadius: 'var(--radius-sm)', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid var(--glass-border)' }}>
+                  <div key={note._id || note.id} style={{ padding: '12px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--glass-border)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                       <h4 style={{ fontSize: '0.88rem', fontWeight: '700', color: 'var(--primary)' }}>{note.title}</h4>
                       <button onClick={() => handleDeleteNote(note._id || note.id)} style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer' }}>
@@ -972,107 +1232,7 @@ export default function FocusModeView({ session, onSessionCompleted, onCancelSes
             </div>
           )}
 
-          {/* TAB 4: IN-APP RESTRICTED WEB BROWSER */}
-          {activeTab === 'browser' && (
-            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--glass-border)', paddingBottom: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Globe size={20} color="var(--primary)" />
-                  <h3 style={{ fontSize: '1.05rem', fontWeight: '700', margin: 0 }}>In-App Intercepted Web Browser</h3>
-                </div>
-                <span className="badge badge-cyan">Real-Time Domain Interceptor</span>
-              </div>
-
-              {/* Quick URL Test Chips */}
-              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
-                <button
-                  type="button"
-                  onClick={() => { setBrowserUrlInput('https://youtube.com'); handleNavigateInAppBrowser('https://youtube.com'); }}
-                  style={{ fontSize: '0.72rem', padding: '4px 10px', borderRadius: '12px', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', color: '#fb7185', cursor: 'pointer' }}
-                >
-                  ▶️ YouTube (Test Block)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setBrowserUrlInput('https://instagram.com'); handleNavigateInAppBrowser('https://instagram.com'); }}
-                  style={{ fontSize: '0.72rem', padding: '4px 10px', borderRadius: '12px', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', color: '#fb7185', cursor: 'pointer' }}
-                >
-                  📷 Instagram (Test Block)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setBrowserUrlInput('https://wikipedia.org'); handleNavigateInAppBrowser('https://wikipedia.org'); }}
-                  style={{ fontSize: '0.72rem', padding: '4px 10px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399', cursor: 'pointer' }}
-                >
-                  🌐 Wikipedia (Allowed)
-                </button>
-              </div>
-
-              {/* Address Bar */}
-              <form onSubmit={(e) => { e.preventDefault(); handleNavigateInAppBrowser(browserUrlInput); }} style={{ display: 'flex', gap: '8px' }}>
-                <input
-                  type="text"
-                  placeholder="Enter URL (e.g. youtube.com, instagram.com, wikipedia.org)..."
-                  value={browserUrlInput}
-                  onChange={(e) => setBrowserUrlInput(e.target.value)}
-                  className="input-field"
-                  style={{ flex: 1, fontSize: '0.85rem' }}
-                />
-                <button type="submit" className="btn btn-primary" style={{ padding: '0 16px', fontSize: '0.82rem' }}>
-                  Navigate
-                </button>
-              </form>
-
-              {/* Browser View */}
-              <div style={{ flex: 1, position: 'relative', borderRadius: '10px', overflow: 'hidden', border: '1px solid var(--glass-border)', minHeight: '340px' }}>
-                {browserBlocked ? (
-                  <div style={{
-                    width: '100%', height: '100%', background: '#0F172A',
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                    padding: '24px', textAlign: 'center'
-                  }}>
-                    <div style={{
-                      width: '64px', height: '64px', borderRadius: '50%',
-                      background: 'rgba(244, 63, 94, 0.2)', border: '2px solid #f43f5e', marginBottom: '16px',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center'
-                    }}>
-                      <Lock size={32} color="#fb7185" />
-                    </div>
-
-                    <span className="badge badge-rose" style={{ marginBottom: '10px', fontSize: '0.78rem' }}>
-                      🚫 ACCESS DENIED BY STUDYSHIELD POLICY
-                    </span>
-
-                    <h3 style={{ fontSize: '1.4rem', fontWeight: '800', margin: '6px 0', color: '#fff' }}>
-                      Website "{browserBlockedDomain.toUpperCase()}" Restricted
-                    </h3>
-
-                    <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', maxWidth: '360px', lineHeight: '1.5', marginBottom: '20px' }}>
-                      Access to social media & video streaming sites (YouTube, Instagram, TikTok, Snapchat) is blocked while studying <strong>{session.topic}</strong>.
-                    </p>
-
-                    <button
-                      onClick={() => {
-                        setBrowserUrlInput('https://wikipedia.org');
-                        handleNavigateInAppBrowser('https://wikipedia.org');
-                      }}
-                      className="btn btn-secondary"
-                      style={{ padding: '10px 20px', fontSize: '0.85rem' }}
-                    >
-                      Return to Educational Wikipedia
-                    </button>
-                  </div>
-                ) : (
-                  <iframe
-                    src={browserActiveUrl}
-                    style={{ width: '100%', height: '100%', border: 0, background: '#fff' }}
-                    title="In-App Web Browser"
-                    sandbox="allow-scripts allow-same-origin allow-forms"
-                  />
-                )}
-              </div>
-            </div>
-          )}
+          {activeTab === 'resources' && <StudyResources session={session} />}
         </div>
       </div>
     </div>

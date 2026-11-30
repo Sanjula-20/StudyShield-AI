@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { Shield, Award, CheckCircle, AlertTriangle, Brain, Lock } from 'lucide-react';
 import SessionSummaryView from './SessionSummaryView';
 import { api } from '../api';
+import { focusTimeMarks } from '../utils/focusTimeMarks';
 
 export default function AssessmentView({ session, onAssessmentComplete, onReturnToStudy }) {
   const [assessment, setAssessment] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [studentAnswer, setStudentAnswer] = useState('');
+  const [choices, setChoices] = useState([null, null, null, null]);
+  const [word, setWord] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [evaluationResult, setEvaluationResult] = useState(null);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
@@ -143,16 +145,16 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
 
   const handleSubmitAnswer = async (e) => {
     e.preventDefault();
-    if (!studentAnswer.trim() || submitting) return;
+    if (choices.some(choice => choice === null) || !/^\S{1,80}$/.test(word.trim()) || submitting) return;
 
     setSubmitting(true);
     setError('');
 
     try {
-      const data = await api.submitAssessment(assessment._id || assessment.id, studentAnswer);
+      const data = await api.submitAssessment(assessment._id || assessment.id, { choices, word });
       setEvaluationResult(data);
     } catch (err) {
-      setError(err.message || 'Failed to submit answer for AI evaluation.');
+      setError(err.message || 'Could not submit the quiz.');
     } finally {
       setSubmitting(false);
     }
@@ -160,7 +162,8 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
 
   const handleRetryAssessment = async () => {
     setEvaluationResult(null);
-    setStudentAnswer('');
+    setChoices([null, null, null, null]);
+    setWord('');
     await initAssessment();
   };
 
@@ -171,13 +174,13 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
           width: '56px',
           height: '56px',
           borderRadius: '16px',
-          background: 'linear-gradient(135deg, #00f2fe 0%, #7f00ff 100%)',
+          background: 'linear-gradient(135deg, var(--button-bg), var(--button-end))',
           margin: '0 auto 16px auto',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center'
         }}>
-          <Brain size={30} color="#040914" />
+          <Brain size={30} color="#ffffff" />
         </div>
         <h3 style={{ fontSize: '1.2rem', fontWeight: '800' }}>Generating AI Assessment</h3>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '6px' }}>
@@ -194,23 +197,23 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
           width: '64px',
           height: '64px',
           borderRadius: '50%',
-          background: 'rgba(99, 102, 241, 0.2)',
+          background: 'var(--primary-light)',
           border: '2px solid var(--primary)',
           margin: '0 auto 16px auto',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          boxShadow: '0 0 30px rgba(99, 102, 241, 0.4)'
+          boxShadow: '0 0 30px var(--primary-glow)'
         }}>
           <Lock size={32} color="var(--primary)" />
         </div>
 
         <span className="badge badge-purple" style={{ marginBottom: '12px' }}>
-          🔒 Strict Academic Kiosk Required
+          <Lock size={13} aria-hidden="true" /> Strict Academic Kiosk Required
         </span>
 
         <h2 style={{ fontSize: '1.5rem', fontWeight: '800', margin: '8px 0 12px 0' }}>
-          Start Practical Assessment Mode
+          Start Study Assessment Mode
         </h2>
 
         <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: '1.6', marginBottom: '24px' }}>
@@ -219,17 +222,18 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
         </p>
 
         <div style={{
-          background: 'rgba(15, 23, 42, 0.8)',
-          padding: '14px',
+          background: 'var(--olive)',
+          padding: '16px 18px',
           borderRadius: 'var(--radius-sm)',
-          border: '1px solid var(--glass-border)',
-          fontSize: '0.82rem',
-          color: 'var(--text-muted)',
+          border: '1px solid var(--button-end)',
+          fontSize: '0.875rem',
+          color: '#fff',
+          lineHeight: '1.55',
           textAlign: 'left',
           marginBottom: '24px'
         }}>
           <strong style={{ color: '#fff', display: 'block', marginBottom: '6px' }}>Strict Kiosk Rules:</strong>
-          <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <li>Browser will lock into Fullscreen Mode.</li>
             <li>Tab switching or exiting window triggers warning audio siren.</li>
             <li>3 tab switch attempts will automatically disqualify and terminate the assessment (0% Score).</li>
@@ -239,9 +243,12 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
         <button
           onClick={handleStartFullscreenKiosk}
           className="btn btn-primary"
-          style={{ width: '100%', padding: '14px', fontSize: '1rem', fontWeight: '700' }}
+          style={{ width: '100%', padding: '16px 18px', fontSize: '1rem', fontWeight: '700', whiteSpace: 'normal' }}
         >
-          🔒 Lock Fullscreen Kiosk Mode & Begin Assessment
+          <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0, padding: '4px', borderRadius: '6px', background: '#edf3e8' }}>
+            <Lock size={16} color="var(--olive)" />
+          </span>
+          <span>Lock Fullscreen Kiosk Mode &amp; Begin Assessment</span>
         </button>
       </div>
     );
@@ -261,10 +268,10 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
             </span>
           </div>
           <h2 style={{ fontSize: '1.3rem', fontWeight: '800', margin: 0 }}>
-            Practical Assessment
+            Study Assessment
           </h2>
           <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Topic: <strong>{session.topic}</strong> ({session.actualDuration || session.plannedDuration}m focused)
+            Topic: <strong>{session.topic}</strong> ({session.actualDuration ?? 0}m focused · Time marks {focusTimeMarks(session)}/10)
           </p>
         </div>
 
@@ -359,73 +366,34 @@ export default function AssessmentView({ session, onAssessmentComplete, onReturn
             onReturnToStudy={() => onReturnToStudy && onReturnToStudy(session)}
           />
         ) : (
-          /* QUESTION FORM */
-          <form onSubmit={handleSubmitAnswer} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div className="glass-panel" style={{ padding: '16px', background: 'rgba(15, 23, 42, 0.7)', border: '1px solid var(--primary)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span className="badge badge-purple" style={{ textTransform: 'capitalize' }}>
-                    {assessment.assessmentType?.replace('_', ' ') || 'Scenario Analysis'}
-                  </span>
-                  <span className="badge badge-cyan" style={{ textTransform: 'capitalize' }}>
-                    {assessment.difficulty || 'Intermediate'} Difficulty
-                  </span>
+          <form onSubmit={handleSubmitAnswer} style={{ display: 'grid', gap: '16px' }}>
+            <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+              Four advanced multiple-choice questions and one one-word answer. Each question is worth one mark.
+            </p>
+            {assessment.questions.map((question, index) => (
+              <fieldset key={index} className="glass-panel" disabled={submitting}
+                style={{ margin: 0, minWidth: 0, padding: '14px', background: 'var(--bg-surface)' }}>
+                <legend style={{ padding: '0 6px', fontWeight: 700 }}>{index + 1}. {question.prompt}</legend>
+                <div style={{ display: 'grid', gap: '8px' }}>
+                  {question.options.map((option, optionIndex) => (
+                    <label key={optionIndex} style={{ display: 'flex', alignItems: 'baseline', gap: '8px', padding: '8px', cursor: 'pointer' }}>
+                      <input type="radio" name={`question-${index}`} required checked={choices[index] === optionIndex}
+                        onChange={() => setChoices(previous => previous.map((choice, position) => position === index ? optionIndex : choice))}
+                        style={{ accentColor: 'var(--primary)' }} />
+                      <span>{option}</span>
+                    </label>
+                  ))}
                 </div>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: '600' }}>
-                  AI Outcome Verification
-                </span>
-              </div>
-
-              <p style={{ fontSize: '0.95rem', fontWeight: '600', lineHeight: '1.55', color: 'var(--text-main)', margin: '8px 0 12px 0' }}>
-                {assessment.question}
-              </p>
-
-              {/* Expected Concept Chips */}
-              {assessment.expectedConcepts && assessment.expectedConcepts.length > 0 && (
-                <div style={{ paddingTop: '10px', borderTop: '1px solid var(--glass-border)' }}>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textTransform: 'uppercase', fontWeight: '800', marginBottom: '4px' }}>
-                    Concepts to address in your answer:
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {assessment.expectedConcepts.map((concept, cIdx) => (
-                      <span key={cIdx} style={{
-                        fontSize: '0.72rem',
-                        padding: '3px 8px',
-                        borderRadius: '6px',
-                        background: 'rgba(99, 102, 241, 0.15)',
-                        border: '1px solid rgba(99, 102, 241, 0.3)',
-                        color: '#818cf8'
-                      }}>
-                        {concept}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '700', marginBottom: '6px' }}>
-                Your Answer / Solution *
-              </label>
-              <textarea
-                value={studentAnswer}
-                onChange={(e) => setStudentAnswer(e.target.value)}
-                placeholder="Type your practical solution here..."
-                className="input-field"
-                rows={5}
-                style={{ resize: 'vertical', fontSize: '0.85rem' }}
-                required
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              style={{ width: '100%', padding: '12px', fontSize: '0.95rem' }}
-              disabled={submitting}
-            >
-              {submitting ? 'Evaluating with AI...' : 'Submit for AI Evaluation'}
+              </fieldset>
+            ))}
+            <label style={{ display: 'grid', gap: '6px', fontWeight: 700 }}>
+              5. {assessment.oneWord.prompt}
+              <input className="input-field" value={word} onChange={event => setWord(event.target.value)}
+                placeholder="Enter one word" autoComplete="off" pattern="\S+" maxLength={80} required disabled={submitting} />
+            </label>
+            <button type="submit" className="btn btn-primary"
+              disabled={submitting || choices.some(choice => choice === null) || !/^\S{1,80}$/.test(word.trim())}>
+              {submitting ? 'Scoring quiz…' : 'Submit quiz'}
             </button>
           </form>
         )}

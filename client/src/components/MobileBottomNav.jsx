@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Shield, TrendingUp, User } from 'lucide-react';
+import { Home, Shield, TrendingUp } from 'lucide-react';
 
 export default function MobileBottomNav({ activeTab, setActiveTab, onStartFocusClick, hasActiveSession }) {
   return (
@@ -29,13 +29,6 @@ export default function MobileBottomNav({ activeTab, setActiveTab, onStartFocusC
         <span>Mastery</span>
       </button>
 
-      <button
-        onClick={() => setActiveTab('profile')}
-        className={`nav-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
-      >
-        <User size={22} />
-        <span>Profile</span>
-      </button>
     </nav>
   );
 }

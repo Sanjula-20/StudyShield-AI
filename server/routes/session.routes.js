@@ -8,12 +8,13 @@ const UserAnalytics = require('../models/UserAnalytics');
 // POST /api/sessions - Create new study session
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { topic, subtopic, learningGoal, plannedDuration, blockedApps, blockedWebsites } = req.body;
+    const { topic, subtopic, learningGoal, knowledgeLevel, plannedDuration, blockedApps, blockedWebsites } = req.body;
     if (!topic || !plannedDuration) {
       return res.status(400).json({ error: 'Topic and planned duration are required.' });
     }
 
     const userId = req.user.id;
+    const validatedLevel = ['Beginner', 'Intermediate', 'Advanced'].includes(knowledgeLevel) ? knowledgeLevel : 'Beginner';
 
     if (isMongo()) {
       // Check if active session already exists
@@ -27,6 +28,7 @@ router.post('/', authMiddleware, async (req, res) => {
         topic,
         subtopic: subtopic || '',
         learningGoal: learningGoal || '',
+        knowledgeLevel: validatedLevel,
         plannedDuration: Number(plannedDuration),
         status: 'ACTIVE',
         blockedApps: blockedApps || ['Instagram', 'YouTube', 'Snapchat', 'Games'],
@@ -50,6 +52,7 @@ router.post('/', authMiddleware, async (req, res) => {
         topic,
         subtopic: subtopic || '',
         learningGoal: learningGoal || '',
+        knowledgeLevel: validatedLevel,
         plannedDuration: Number(plannedDuration),
         actualDuration: 0,
         status: 'ACTIVE',
@@ -122,6 +125,44 @@ router.get('/:id', authMiddleware, async (req, res) => {
   }
 });
 
+const closedFocusSession = session => session.status === 'INVALID' || (session.status === 'INTERRUPTED' && session.endTime);
+const openFocusFilter = { $nor: [{ status: 'INVALID' }, { status: 'INTERRUPTED', endTime: { $ne: null } }] };
+
+// Record the violation outcome even if the user leaves before dismissing the warning.
+router.post(['/:id/invalidate', '/:id/interrupt'], authMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { actualDuration, violationCount } = req.body;
+    const userId = req.user.id;
+    const isInterrupt = /\/interrupt\/?$/.test(req.path);
+    const status = isInterrupt ? 'INTERRUPTED' : 'INVALID';
+    const allowedCount = isInterrupt ? [1, 2] : [3];
+    if (!Number.isFinite(actualDuration) || actualDuration < 0 || !allowedCount.includes(violationCount)) {
+      return res.status(400).json({ error: 'Invalid focus violation record.' });
+    }
+
+    const allowed = ['ACTIVE', 'PAUSED', 'INTERRUPTED', 'RECOVERING', 'PREPARING'];
+    const now = new Date();
+    const outcome = { status, violationCount, actualDuration, endTime: now, updatedAt: now };
+    let session;
+    if (isMongo()) {
+      session = await StudySession.findOneAndUpdate(
+        { _id: id, userId, status: { $in: allowed }, ...openFocusFilter }, { $set: outcome }, { new: true, runValidators: true }
+      );
+      if (!session) session = await StudySession.findOne({ _id: id, userId });
+    } else {
+      session = memoryDb.studySessions.find(s => (s._id === id || s.id === id) && s.userId === userId);
+      if (session && allowed.includes(session.status) && !closedFocusSession(session)) Object.assign(session, outcome);
+    }
+    if (!session) return res.status(404).json({ error: 'Session not found.' });
+    if (session.status !== status || !session.endTime) return res.status(409).json({ error: 'This session has already ended.' });
+    return res.json({ session });
+  } catch (err) {
+    if (err.name === 'CastError') return res.status(404).json({ error: 'Session not found.' });
+    return res.status(500).json({ error: 'Failed to save the session outcome.' });
+  }
+});
+
 // POST /api/sessions/:id/complete - Complete session
 router.post('/:id/complete', authMiddleware, async (req, res) => {
   try {
@@ -133,30 +174,33 @@ router.post('/:id/complete', authMiddleware, async (req, res) => {
     if (isMongo()) {
       const session = await StudySession.findOne({ _id: id, userId });
       if (!session) return res.status(404).json({ error: 'Session not found.' });
+      if (closedFocusSession(session)) return res.status(409).json({ error: 'This focus session has ended.' });
 
-      session.status = finalStatus;
-      session.actualDuration = actualDuration || session.plannedDuration;
-      session.endTime = new Date();
-      await session.save();
+      const now = new Date();
+      const changes = { status: finalStatus, actualDuration: actualDuration ?? session.plannedDuration, endTime: now, updatedAt: now };
+      const updated = await StudySession.findOneAndUpdate({ _id: id, userId, ...openFocusFilter },
+        { $set: changes }, { new: true, runValidators: true });
+      if (!updated) return res.status(409).json({ error: 'This focus session has ended.' });
 
       // Update user analytics
       let analytics = await UserAnalytics.findOne({ userId });
       if (!analytics) {
         analytics = await UserAnalytics.create({ userId });
       }
-      analytics.totalFocusedTime += session.actualDuration;
+      analytics.totalFocusedTime += updated.actualDuration;
       analytics.sessionsCompleted += 1;
       analytics.streak += 1;
       analytics.lastSessionDate = new Date();
       await analytics.save();
 
-      return res.json({ message: 'Session completed successfully', session, analytics });
+      return res.json({ message: 'Session completed successfully', session: updated, analytics });
     } else {
       const session = memoryDb.studySessions.find(s => (s._id === id || s.id === id) && s.userId === userId);
       if (!session) return res.status(404).json({ error: 'Session not found.' });
+      if (closedFocusSession(session)) return res.status(409).json({ error: 'This focus session has ended.' });
 
       session.status = finalStatus;
-      session.actualDuration = actualDuration || session.plannedDuration;
+      session.actualDuration = actualDuration ?? session.plannedDuration;
       session.endTime = new Date();
 
       let analytics = memoryDb.userAnalytics.find(a => a.userId === userId);
@@ -200,15 +244,18 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
     if (isMongo()) {
       const session = await StudySession.findOne({ _id: id, userId });
       if (!session) return res.status(404).json({ error: 'Session not found.' });
+      if (closedFocusSession(session)) return res.status(409).json({ error: 'This focus session has ended.' });
 
-      session.status = status;
-      if (actualDuration !== undefined) session.actualDuration = actualDuration;
-      await session.save();
-
-      return res.json({ message: `Session status updated to ${status}`, session });
+      const changes = { status, updatedAt: new Date() };
+      if (actualDuration !== undefined) changes.actualDuration = actualDuration;
+      const updated = await StudySession.findOneAndUpdate({ _id: id, userId, ...openFocusFilter },
+        { $set: changes }, { new: true, runValidators: true });
+      if (!updated) return res.status(409).json({ error: 'This focus session has ended.' });
+      return res.json({ message: `Session status updated to ${status}`, session: updated });
     } else {
       const session = memoryDb.studySessions.find(s => (s._id === id || s.id === id) && s.userId === userId);
       if (!session) return res.status(404).json({ error: 'Session not found.' });
+      if (closedFocusSession(session)) return res.status(409).json({ error: 'This focus session has ended.' });
 
       session.status = status;
       if (actualDuration !== undefined) session.actualDuration = actualDuration;
@@ -230,16 +277,18 @@ router.post('/:id/cancel', authMiddleware, async (req, res) => {
     if (isMongo()) {
       const session = await StudySession.findOne({ _id: id, userId });
       if (!session) return res.status(404).json({ error: 'Session not found.' });
+      if (closedFocusSession(session)) return res.status(409).json({ error: 'This focus session has ended.' });
 
-      session.status = 'CANCELLED';
-      session.actualDuration = actualDuration || 0;
-      session.endTime = new Date();
-      await session.save();
-
-      return res.json({ message: 'Session cancelled', session });
+      const now = new Date();
+      const updated = await StudySession.findOneAndUpdate({ _id: id, userId, ...openFocusFilter },
+        { $set: { status: 'CANCELLED', actualDuration: actualDuration || 0, endTime: now, updatedAt: now } },
+        { new: true, runValidators: true });
+      if (!updated) return res.status(409).json({ error: 'This focus session has ended.' });
+      return res.json({ message: 'Session cancelled', session: updated });
     } else {
       const session = memoryDb.studySessions.find(s => (s._id === id || s.id === id) && s.userId === userId);
       if (!session) return res.status(404).json({ error: 'Session not found.' });
+      if (closedFocusSession(session)) return res.status(409).json({ error: 'This focus session has ended.' });
 
       session.status = 'CANCELLED';
       session.actualDuration = actualDuration || 0;

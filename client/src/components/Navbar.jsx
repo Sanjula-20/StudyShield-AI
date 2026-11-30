@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Shield, Smartphone, Monitor, LogOut, Sun, Moon } from 'lucide-react';
+import { Smartphone, Monitor, UserRound, Sun, Moon } from 'lucide-react';
+import StudyMark from './StudyMark';
 
-export default function Navbar({ user, isPhoneFrame, setIsPhoneFrame, activeTab, setActiveTab, onLogout }) {
+export default function Navbar({ user, isPhoneFrame, setIsPhoneFrame, activeTab, setActiveTab, profileDisabled }) {
   const [theme, setTheme] = useState(() => localStorage.getItem('studyshield_theme') || 'light');
 
   useEffect(() => {
@@ -14,93 +15,69 @@ export default function Navbar({ user, isPhoneFrame, setIsPhoneFrame, activeTab,
   };
 
   return (
-    <header className="glass-panel" style={{ borderRadius: 0, borderTop: 0, borderLeft: 0, borderRight: 0, padding: '12px 20px', position: 'sticky', top: 0, zIndex: 900 }}>
-      <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-        {/* Brand Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div style={{
-            width: '38px',
-            height: '38px',
-            borderRadius: '12px',
-            background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 4px 14px var(--primary-glow)'
-          }}>
-            <Shield size={22} color="#fff" />
-          </div>
+    <header className="glass-panel app-navbar">
+      <div className="app-navbar-layout">
+        <div className="app-brand">
+          <div className="app-brand-icon"><StudyMark size={22} /></div>
           <div>
-            <h1 style={{ fontSize: '1.25rem', fontWeight: '800', margin: 0, color: 'var(--text-main)' }}>
-              StudyShield
-            </h1>
-            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: '700' }}>
-              Intelligent Focus Workspace
-            </span>
+            <h1>StudyShield</h1>
+            <span lang="ta">கவனத்தின் குரல்</span>
           </div>
         </div>
 
         {/* Center Nav Pills (Desktop / Wide screens) */}
         {user && !isPhoneFrame && (
-          <nav style={{ display: 'flex', gap: '8px' }}>
+          <nav className="app-navbar-links" aria-label="Main navigation">
             <button
               onClick={() => setActiveTab('dashboard')}
               className={`btn ${activeTab === 'dashboard' ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ padding: '6px 16px', fontSize: '0.85rem', minHeight: '38px' }}
             >
               Dashboard
             </button>
             <button
               onClick={() => setActiveTab('analytics')}
               className={`btn ${activeTab === 'analytics' ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ padding: '6px 16px', fontSize: '0.85rem', minHeight: '38px' }}
             >
               Progress & Mastery
-            </button>
-            <button
-              onClick={() => setActiveTab('profile')}
-              className={`btn ${activeTab === 'profile' ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ padding: '6px 16px', fontSize: '0.85rem', minHeight: '38px' }}
-            >
-              Profile & Settings
             </button>
           </nav>
         )}
 
         {/* Mode Switchers & User Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div className="app-navbar-actions">
           {/* Calm Theme Switcher Button */}
           <button
             onClick={toggleTheme}
-            className="btn btn-secondary"
-            style={{ padding: '6px 10px', minHeight: '38px', borderRadius: '10px' }}
-            title={theme === 'dark' ? 'Switch to Clean Light Theme' : 'Switch to Calm Dark Theme'}
+            className="btn btn-secondary app-navbar-icon"
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
           >
-            {theme === 'dark' ? <Sun size={18} color="#f59e0b" /> : <Moon size={18} color="#0284c7" />}
+            {theme === 'dark' ? <Sun size={18} color="#fbbf24" /> : <Moon size={18} color="var(--olive)" />}
           </button>
 
           {/* Phone Frame Toggle */}
           <button
             onClick={() => setIsPhoneFrame(!isPhoneFrame)}
-            className="btn btn-secondary"
-            style={{ padding: '6px 12px', fontSize: '0.82rem', minHeight: '38px' }}
-            title="Toggle between Fullscreen Responsive View and Phone Chassis Simulator"
+            className="btn btn-secondary app-navbar-view"
+            aria-label={isPhoneFrame ? 'Switch to full view' : 'Switch to phone view'}
           >
             {isPhoneFrame ? <Monitor size={16} /> : <Smartphone size={16} />}
             <span>{isPhoneFrame ? 'Full View' : 'Phone View'}</span>
           </button>
 
           {user && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <button
-                onClick={onLogout}
-                className="btn btn-danger"
-                style={{ padding: '6px 10px', borderRadius: '10px', minHeight: '38px' }}
-                title="Logout"
-              >
-                <LogOut size={16} />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              className={`btn app-navbar-icon ${activeTab === 'profile' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ borderRadius: '50%' }}
+              aria-label="Open profile"
+              aria-current={activeTab === 'profile' ? 'page' : undefined}
+              title={profileDisabled ? 'Finish your focus session or assessment to open your profile' : 'Profile'}
+              disabled={profileDisabled}
+            >
+              <UserRound size={19} aria-hidden="true" />
+            </button>
           )}
         </div>
       </div>

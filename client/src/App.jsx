@@ -1,3 +1,4 @@
+import StudyCompanion from './components/StudyCompanion';
 import React, { useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import MobileBottomNav from './components/MobileBottomNav';
@@ -12,10 +13,13 @@ import CreateSessionModal from './components/CreateSessionModal';
 import { api, getStoredToken, removeStoredToken } from './api';
 
 export default function App() {
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('reset'));
   const [showSplash, setShowSplash] = useState(true);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isPhoneFrame, setIsPhoneFrame] = useState(false);
+  const [cancellation, setCancellation] = useState(0);
+  const showCancellation = () => setCancellation(previous => previous + 1);
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'analytics' | 'profile'
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
@@ -24,6 +28,9 @@ export default function App() {
   const [assessmentSession, setAssessmentSession] = useState(null);
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.hash.slice(1)).has('reset')) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
     checkAuth();
   }, []);
 
@@ -64,11 +71,30 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
-    removeStoredToken();
-    setUser(null);
-    setCurrentSession(null);
-    setAssessmentSession(null);
+  const handleLogout = async () => {
+    try {
+      const activeLocal = localStorage.getItem('studyshield_active_session');
+      let localSessId = null;
+      if (activeLocal) {
+        try {
+          const parsed = JSON.parse(activeLocal);
+          localSessId = parsed.sessionId || parsed._id || parsed.id;
+        } catch (e) {}
+      }
+      const activeId = currentSession ? (currentSession._id || currentSession.id) : localSessId;
+      if (activeId) {
+        await api.cancelSession(activeId, 0).catch(err => console.error('Failed to cancel active session on logout:', err));
+      }
+    } catch (err) {
+      console.error('Logout session cleanup error:', err);
+    } finally {
+      localStorage.removeItem('studyshield_active_session');
+      removeStoredToken();
+      setUser(null);
+      setCancellation(0);
+      setCurrentSession(null);
+      setAssessmentSession(null);
+    }
   };
 
   const handleSessionStarted = (session) => {
@@ -76,28 +102,23 @@ export default function App() {
     setAssessmentSession(null);
   };
 
-  const handleSessionCompleted = async (sessionId, actualDuration, earlyCompletion) => {
-    try {
-      const cleanId = typeof sessionId === 'object' ? (sessionId._id || sessionId.id) : sessionId;
-      const res = await api.completeSession(cleanId, actualDuration, earlyCompletion);
-      setAssessmentSession(res.session || (typeof sessionId === 'object' ? sessionId : currentSession));
-      setCurrentSession(null);
-    } catch (err) {
-      console.error('Failed to complete session', err);
-      if (currentSession) {
-        setAssessmentSession(currentSession);
-        setCurrentSession(null);
-      }
-    }
+  const handleSessionCompleted = (completedSession) => {
+    setAssessmentSession(completedSession);
+    setCurrentSession(null);
   };
 
   const handleCancelSession = async (sessionId, actualDuration) => {
+    localStorage.removeItem('studyshield_active_session');
     try {
-      await api.cancelSession(sessionId, actualDuration);
+      const cleanId = typeof sessionId === 'object' ? (sessionId._id || sessionId.id) : sessionId;
+      await api.cancelSession(cleanId, actualDuration);
+      showCancellation();
       setCurrentSession(null);
       setActiveTab('dashboard');
     } catch (err) {
       console.error('Failed to cancel session', err);
+      setCurrentSession(null);
+      setActiveTab('dashboard');
     }
   };
 
@@ -115,7 +136,7 @@ export default function App() {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: 'var(--bg-dark)' }}>
         <div style={{ textAlign: 'center' }}>
-          <div style={{ width: '56px', height: '56px', borderRadius: '18px', background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)', margin: '0 auto 16px auto', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 25px rgba(99, 102, 241, 0.4)' }}>
+          <div style={{ width: '56px', height: '56px', borderRadius: '18px', background: 'linear-gradient(135deg, var(--button-bg), var(--button-end))', margin: '0 auto 16px auto', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 25px var(--primary-glow)' }}>
             🛡️
           </div>
           <div style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>Loading StudyShield Workspace...</div>
@@ -125,14 +146,27 @@ export default function App() {
   }
 
   // Show Splash Screen on first launch if not logged in
-  if (showSplash && !user) {
+  if (showSplash && !user && !resetToken) {
     return <SplashScreen onGetStarted={() => setShowSplash(false)} />;
   }
 
   // Content Renderer
   const renderMainContent = () => {
-    if (!user) {
-      return <AuthView onAuthSuccess={(usr) => { setUser(usr); setShowSplash(false); }} />;
+    if (!user || resetToken) {
+      return (
+        <AuthView resetToken={resetToken} onAuthSuccess={(usr) => { setUser(usr); setShowSplash(false); }}
+          onResetDone={changed => {
+            setResetToken(null);
+            setShowSplash(false);
+            if (changed) {
+              removeStoredToken();
+              localStorage.removeItem('studyshield_active_session');
+              setUser(null);
+              setCurrentSession(null);
+              setAssessmentSession(null);
+            }
+          }} />
+      );
     }
 
     if (assessmentSession) {
@@ -151,17 +185,23 @@ export default function App() {
           session={currentSession}
           onSessionCompleted={handleSessionCompleted}
           onCancelSession={handleCancelSession}
+          onFocusEnded={() => {
+            localStorage.removeItem('studyshield_active_session');
+            setCurrentSession(null);
+            setActiveTab('analytics');
+          }}
           isPhoneFrame={isPhoneFrame}
         />
       );
     }
 
     if (activeTab === 'analytics') {
-      return <AnalyticsView onStartFocus={() => setIsCreateModalOpen(true)} />;
+      return <AnalyticsView />;
     }
 
     if (activeTab === 'profile') {
-      return <ProfileView user={user} onLogout={handleLogout} />;
+      return <ProfileView key={user.id} user={user} onLogout={handleLogout}
+        onProfileSaved={updated => setUser(current => current?.id === updated.id ? updated : current)} />;
     }
 
     return (
@@ -169,6 +209,7 @@ export default function App() {
         user={user}
         onStartSessionClick={() => setIsCreateModalOpen(true)}
         onResumeActiveSession={(session) => setCurrentSession(session)}
+        onSessionCancelled={showCancellation}
       />
     );
   };
@@ -181,7 +222,7 @@ export default function App() {
         setIsPhoneFrame={setIsPhoneFrame}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onLogout={handleLogout}
+        profileDisabled={Boolean(currentSession || assessmentSession || resetToken)}
       />
 
       {/* Main Container */}
@@ -203,15 +244,21 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <main style={{ flex: 1, padding: '24px 20px', maxWidth: '1200px', margin: '0 auto', width: '100%', paddingBottom: user && !currentSession && !assessmentSession ? '40px' : '20px' }}>
+        <main style={{ flex: 1, padding: '24px 20px', width: '100%', minWidth: 0, paddingBottom: user && !currentSession && !assessmentSession ? '40px' : '20px' }}>
           {renderMainContent()}
         </main>
+      )}
+
+      {user && !resetToken && (
+        <StudyCompanion cancellation={cancellation}
+          enabled={!isCreateModalOpen && !assessmentSession && (Boolean(currentSession) || activeTab === 'dashboard')} />
       )}
 
       <CreateSessionModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onSessionStarted={handleSessionStarted}
+        onSessionCancelled={showCancellation}
       />
     </div>
   );

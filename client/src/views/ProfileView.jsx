@@ -1,98 +1,111 @@
-import React, { useState } from 'react';
-import { User, Shield, Key, Bell, CheckCircle2, AlertTriangle, LogOut, Lock } from 'lucide-react';
+import { useState } from 'react';
+import { LogOut, UserRound } from 'lucide-react';
+import { api } from '../api';
+import './ProfileView.css';
 
-export default function ProfileView({ user, onLogout }) {
-  const [permissions, setPermissions] = useState({
-    usageAccess: true,
-    overlayPermission: true,
-    notifications: true,
-    foregroundService: true
-  });
+const detailsFrom = user => ({
+  name: user.name || '',
+  phone: user.phone || '',
+  institution: user.institution || '',
+  program: user.program || '',
+  bio: user.bio || ''
+});
 
-  const togglePermission = (key) => {
-    setPermissions(prev => ({ ...prev, [key]: !prev[key] }));
-  };
+export default function ProfileView({ user, onProfileSaved, onLogout }) {
+  const [details, setDetails] = useState(() => detailsFrom(user));
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const initials = user.name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+  const saved = detailsFrom(user);
+  const hasChanges = Object.keys(details).some(field => details[field].trim() !== saved[field]);
+
+  function change(field, value) {
+    setDetails(current => ({ ...current, [field]: value }));
+    setNotice('');
+    setError('');
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (!hasChanges || saving) return;
+    setNotice('');
+    if (!details.name.trim()) {
+      setError('Enter your full name.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    try {
+      const { user: updatedUser } = await api.updateProfile(details);
+      onProfileSaved(updatedUser);
+      setDetails(detailsFrom(updatedUser));
+      setNotice('Profile saved.');
+    } catch (err) {
+      setError(err.message || 'Could not save your profile.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div style={{ maxWidth: '800px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Profile Header */}
-      <div className="glass-panel glass-glow" style={{ padding: '32px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-          <div style={{
-            width: '72px',
-            height: '72px',
-            borderRadius: '24px',
-            background: 'linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 0 24px var(--primary-glow)'
-          }}>
-            <User size={38} color="#ffffff" />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <span className="badge badge-cyan">Primary Role: Student</span>
-              <span className="badge badge-emerald">Verified Account</span>
-            </div>
-            <h2 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0 }}>{user.name}</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>{user.email}</p>
-          </div>
+    <div className="profile-settings">
+      <header className="glass-panel glass-glow profile-overview">
+        <div className="profile-avatar" aria-hidden="true">{initials || <UserRound size={32} />}</div>
+        <div>
+          <h2>{user.name}</h2>
+          <p>{user.email}</p>
         </div>
-      </div>
+      </header>
 
-      {/* Android Native Permissions Management */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <h3 style={{ fontSize: '1.2rem', fontWeight: '800', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Shield size={20} color="var(--primary)" /> Android Native Focus Mode Permissions
-        </h3>
-        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '20px' }}>
-          StudyShield uses platform capabilities to restrict distracting applications during active study sessions.
-        </p>
+      <section className="glass-panel profile-details" aria-labelledby="profile-details-heading">
+        <h3 id="profile-details-heading">Personal details</h3>
+        <form className="profile-form" onSubmit={save}>
+          <fieldset disabled={saving}>
+            <label>Full name
+              <input type="text" className="input-field" autoComplete="name" maxLength={100} required
+                value={details.name} onChange={event => change('name', event.target.value)} />
+            </label>
+            <label>Account email
+              <input type="email" className="input-field" value={user.email} readOnly />
+            </label>
+            <label>Phone number (optional)
+              <input type="tel" className="input-field" autoComplete="tel" maxLength={32}
+                value={details.phone} onChange={event => change('phone', event.target.value)} />
+            </label>
+            <label>School or college
+              <input type="text" className="input-field" autoComplete="organization" maxLength={120}
+                value={details.institution} onChange={event => change('institution', event.target.value)} />
+            </label>
+            <label>Course or program
+              <input type="text" className="input-field" maxLength={120}
+                value={details.program} onChange={event => change('program', event.target.value)} />
+            </label>
+            <label className="profile-bio">
+              About me
+              <textarea className="input-field" rows={4} maxLength={500}
+                value={details.bio} onChange={event => change('bio', event.target.value)} />
+            </label>
+          </fieldset>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ padding: '14px 18px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: '700', fontSize: '0.9rem' }}>Usage Access Permission</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>Detects active foreground applications to enforce study restrictions.</div>
-            </div>
-            <button onClick={() => togglePermission('usageAccess')} className={`btn ${permissions.usageAccess ? 'btn-primary' : 'btn-secondary'}`} style={{ padding: '6px 14px', fontSize: '0.8rem' }}>
-              {permissions.usageAccess ? 'Granted' : 'Enable'}
+          <div className="profile-actions">
+            <button type="submit" className="btn btn-primary" disabled={!hasChanges || saving}>
+              {saving ? 'Saving…' : 'Save changes'}
             </button>
+            {hasChanges && <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => {
+              setDetails(saved);
+              setError('');
+            }}>Discard changes</button>}
           </div>
+          {notice && <p role="status" className="profile-notice">{notice}</p>}
+          {error && <p role="alert" className="profile-error">{error}</p>}
+        </form>
+      </section>
 
-          <div style={{ padding: '14px 18px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: '700', fontSize: '0.9rem' }}>Display Over Other Apps (Overlay)</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>Displays the focus restriction screen when restricted apps are launched.</div>
-            </div>
-            <button onClick={() => togglePermission('overlayPermission')} className={`btn ${permissions.overlayPermission ? 'btn-primary' : 'btn-secondary'}`} style={{ padding: '6px 14px', fontSize: '0.8rem' }}>
-              {permissions.overlayPermission ? 'Granted' : 'Enable'}
-            </button>
-          </div>
-
-          <div style={{ padding: '14px 18px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: '700', fontSize: '0.9rem' }}>Foreground Study Service</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>Keeps timer and Focus Mode active across device screen changes.</div>
-            </div>
-            <button onClick={() => togglePermission('foregroundService')} className={`btn ${permissions.foregroundService ? 'btn-primary' : 'btn-secondary'}`} style={{ padding: '6px 14px', fontSize: '0.8rem' }}>
-              {permissions.foregroundService ? 'Granted' : 'Enable'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Security & Token Info */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <h3 style={{ fontSize: '1.2rem', fontWeight: '800', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Lock size={20} color="var(--accent)" /> Security & Session Credentials
-        </h3>
-        <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: '1.6', marginBottom: '20px' }}>
-          Your authentication token is stored using secure local web storage. Password credentials are hashed using <strong>bcrypt</strong> on the backend.
-        </div>
-        <button onClick={onLogout} className="btn btn-danger" style={{ padding: '12px 24px', fontSize: '0.9rem' }}>
-          <LogOut size={18} /> Sign Out of StudyShield Account
+      <div className="profile-actions">
+        <button type="button" className="btn btn-danger" onClick={onLogout}>
+          <LogOut size={17} aria-hidden="true" /> Sign out
         </button>
       </div>
     </div>

@@ -42,6 +42,8 @@ function computeStreak(sessions) {
   return streak;
 }
 
+const RESTARTABLE_STATUSES = ['CANCELLED', 'INTERRUPTED'];
+
 // GET /api/analytics - Overall dashboard analytics with breakdowns
 router.get('/', authMiddleware, async (req, res) => {
   try {
@@ -76,6 +78,8 @@ router.get('/', authMiddleware, async (req, res) => {
     let completedSessions = 0;
     let earlyCompletedSessions = 0;
     let interruptedSessions = 0;
+    let cancelledSessions = 0;
+    let invalidSessions = 0;
 
     sessions.forEach(s => {
       const dur = s.actualDuration || 0;
@@ -92,7 +96,9 @@ router.get('/', authMiddleware, async (req, res) => {
 
       if (s.status === 'COMPLETED') completedSessions++;
       else if (s.status === 'EARLY_COMPLETED') earlyCompletedSessions++;
-      else if (['INTERRUPTED', 'CANCELLED', 'FAILED'].includes(s.status)) interruptedSessions++;
+      else if (s.status === 'INVALID') invalidSessions++;
+      else if (s.status === 'INTERRUPTED') interruptedSessions++;
+      else if (s.status === 'CANCELLED') cancelledSessions++;
     });
 
     const totalSessions = sessions.length;
@@ -119,6 +125,8 @@ router.get('/', authMiddleware, async (req, res) => {
       completedSessions,
       earlyCompletedSessions,
       interruptedSessions,
+      cancelledSessions,
+      invalidSessions,
       totalSessions,
       averageScore: avgScore,
       streak,
@@ -169,34 +177,43 @@ router.get('/topics', authMiddleware, async (req, res) => {
 router.get('/history', authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
-    const { status, search } = req.query;
+    const status = typeof req.query.status === 'string' ? req.query.status : '';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
     let sessions = [];
     if (isMongo()) {
       let query = { userId };
       if (status && status !== 'ALL') {
         if (status === 'COMPLETED') query.status = { $in: ['COMPLETED', 'EARLY_COMPLETED'] };
-        else if (status === 'INTERRUPTED') query.status = { $in: ['INTERRUPTED', 'CANCELLED', 'FAILED'] };
+        else if (status === 'CANCELLED_OR_INTERRUPTED') query.status = { $in: RESTARTABLE_STATUSES };
         else query.status = status;
       }
       if (search) {
-        query.topic = { $regex: search, $options: 'i' };
+        const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        query.$or = ['topic', 'subtopic'].map(field => ({ [field]: { $regex: escaped, $options: 'i' } }));
       }
       sessions = await StudySession.find(query).sort({ createdAt: -1 });
     } else {
       sessions = memoryDb.studySessions.filter(s => s.userId === userId);
       if (status && status !== 'ALL') {
         if (status === 'COMPLETED') sessions = sessions.filter(s => ['COMPLETED', 'EARLY_COMPLETED'].includes(s.status));
-        else if (status === 'INTERRUPTED') sessions = sessions.filter(s => ['INTERRUPTED', 'CANCELLED', 'FAILED'].includes(s.status));
+        else if (status === 'CANCELLED_OR_INTERRUPTED') sessions = sessions.filter(s => RESTARTABLE_STATUSES.includes(s.status));
         else sessions = sessions.filter(s => s.status === status);
       }
       if (search) {
-        sessions = sessions.filter(s => s.topic.toLowerCase().includes(search.toLowerCase()));
+        sessions = sessions.filter(s => [s.topic, s.subtopic].some(value => value?.toLowerCase().includes(search.toLowerCase())));
       }
       sessions.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     }
 
-    return res.json({ history: sessions });
+    if (req.query.sort === 'ended') {
+      const endedAt = session => new Date(session.endTime || session.updatedAt || session.createdAt).getTime();
+      sessions.sort((a, b) => endedAt(b) - endedAt(a));
+    }
+
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const history = Number.isInteger(limit) && limit > 0 ? sessions.slice(0, Math.min(100, limit)) : sessions;
+    return res.json({ history });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch history analytics.' });
   }
